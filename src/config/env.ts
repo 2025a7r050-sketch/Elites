@@ -66,6 +66,19 @@ const envSchema = z
     SMTP_SECURE: booleanStringSchema.default(false).or(z.literal('').transform(() => false)),
     SMTP_USER: z.string().min(1).optional().or(z.literal('').transform(() => undefined)),
     SMTP_PASS: z.string().min(1).optional().or(z.literal('').transform(() => undefined)),
+    GOOGLE_CLIENT_IDS: z
+      .string()
+      .default('')
+      .transform((val) =>
+        Array.from(
+          new Set(
+            val
+              .split(',')
+              .map((id) => id.trim())
+              .filter(Boolean),
+          ),
+        ),
+      ),
 
     COOKIE_SECURE: booleanStringSchema.optional(),
     COOKIE_SAME_SITE: z.enum(['strict', 'lax', 'none']).default('lax'),

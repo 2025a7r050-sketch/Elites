@@ -4,6 +4,7 @@ import { validate } from '../../middleware/validate';
 import { authController } from './auth.controller';
 import {
   completeProfileSchema,
+  googleSignInSchema,
   requestOtpSchema,
   verifyOtpSchema,
 } from './auth.schema';
@@ -19,6 +20,7 @@ router.post(
   validate({ body: completeProfileSchema }),
   authController.completeProfile,
 );
+router.post('/google', validate({ body: googleSignInSchema }), authController.signInWithGoogle);
 router.post('/refresh', authController.refresh);
 router.post('/logout', authController.logout);
 

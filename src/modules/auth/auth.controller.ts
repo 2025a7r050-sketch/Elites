@@ -3,6 +3,7 @@ import { env } from '../../config/env';
 import { getValidatedBody } from '../../middleware/validate';
 import type {
   CompleteProfileInput,
+  GoogleSignInInput,
   RequestOtpInput,
   VerifyOtpInput,
 } from './auth.schema';
@@ -75,6 +76,20 @@ export const authController = {
 
     res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, getRefreshCookieOptions());
     res.status(201).json({
+      success: true,
+      data: {
+        user: result.user,
+        accessToken: result.accessToken,
+      },
+    });
+  },
+
+  async signInWithGoogle(req: Request, res: Response): Promise<void> {
+    const { idToken } = getValidatedBody<GoogleSignInInput>(req);
+    const result = await authService.signInWithGoogle(idToken);
+
+    res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, getRefreshCookieOptions());
+    res.status(result.isNewUser ? 201 : 200).json({
       success: true,
       data: {
         user: result.user,

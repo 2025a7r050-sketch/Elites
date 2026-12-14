@@ -10,7 +10,7 @@ Production-ready, horizontally scalable real-time group messaging backend for **
 - **Mobile Client:** Expo / React Native Android & iOS app in [mobile/](mobile/README.md) with cloud `.apk` builds via GitHub Actions & EAS
 - **Caching & Presence:** Redis (multi-tab socket presence tracking, ephemeral typing indicators, distributed rate limiting)
 - **Media Storage:** Direct-to-S3/R2/MinIO presigned `PUT` (60s) and private presigned `GET` (300s) URLs with server-side `HeadObject` verification
-- **Security:** Email + 6-digit OTP authentication (HMAC-SHA256 hashed in Redis with brute-force lockout & pluggable `EMAIL_PROVIDER`: `console`, `resend`, or `smtp`), short-lived JWT access tokens, rotating HTTP-only refresh tokens with reuse/replay detection, strict Zod validation, RBAC + IDOR enforcement, HTML sanitization, Helmet, CORS, and centralized error handling
+- **Security:** Email + 6-digit OTP authentication (HMAC-SHA256 hashed in Redis with brute-force lockout & pluggable `EMAIL_PROVIDER`: `console`, `resend`, or `smtp`), Google Sign-In ID token verification (`google-auth-library`), short-lived JWT access tokens, rotating HTTP-only refresh tokens with reuse/replay detection, strict Zod validation, RBAC + IDOR enforcement, HTML sanitization, Helmet, CORS, and centralized error handling
 
 ## Project Structure
 
@@ -64,6 +64,7 @@ npm run build
 - `POST /api/v1/auth/otp/request` — Validate `email`, enforce resend cooldown, dispatch 6-digit OTP via `EMAIL_PROVIDER` (`console`, `resend`, or `smtp`)
 - `POST /api/v1/auth/otp/verify` — Constant-time verify 6-digit OTP (`OTP_MAX_ATTEMPTS` lockout); returns `{ needsOnboarding: false, user, accessToken }` + HTTP-only refresh cookie, or `{ needsOnboarding: true, onboardingToken }` for new emails
 - `POST /api/v1/auth/otp/complete-profile` — Create new user profile (`username`, `displayName`) from verified `onboardingToken` and issue tokens
+- `POST /api/v1/auth/google` — Verify Google ID token (`{ idToken }`) against `GOOGLE_CLIENT_IDS`, link/create user (`201` new, `200` returning/linked), and issue JWT + HTTP-only refresh cookie
 - `POST /api/v1/auth/refresh` — Rotate refresh token (detects reuse & revokes all sessions on replay)
 - `POST /api/v1/auth/logout` — Revoke refresh token and clear cookie
 
@@ -108,3 +109,11 @@ Configure `EMAIL_PROVIDER` in `.env`:
 - `console` (default): Logs the masked email and OTP code via Pino (`OTP_ECHO_IN_CONSOLE_MODE=true` also returns `devOtp` in the API response for non-dev environments).
 - `resend`: Sends via `https://api.resend.com/emails`. Requires `RESEND_API_KEY` (and `EMAIL_FROM`, default `Elites <onboarding@resend.dev>`).
 - `smtp`: Sends via Nodemailer over SMTP (e.g., Gmail App Password, Brevo, Mailtrap). Requires `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` (with `SMTP_PORT=587` and `SMTP_SECURE=false` by default).
+
+## Google Sign-In
+
+Configure `GOOGLE_CLIENT_IDS` in `.env` with a comma-separated list of allowed Google OAuth 2.0 Client IDs (Web, Android, and/or iOS audiences).
+
+- When `GOOGLE_CLIENT_IDS` is empty or unset, `POST /api/v1/auth/google` returns `503 Service Unavailable`.
+- Verified Google ID tokens (`email_verified === true`) sign in returning users (`200`), link existing Email+OTP accounts matching the verified email (`200`), or create a new user with a generated unique username (`201`).
+- Attempting to sign in with an email already linked to a different `googleSub` returns `409 Conflict`.

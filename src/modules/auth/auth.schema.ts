@@ -47,6 +47,15 @@ export const completeProfileSchema = z.object({
   avatarUrl: z.url('Invalid avatar URL').max(500).optional(),
 });
 
+export const googleSignInSchema = z.object({
+  idToken: z
+    .string()
+    .trim()
+    .min(10, 'Invalid Google ID token')
+    .max(4096, 'Google ID token is too long'),
+});
+
 export type RequestOtpInput = z.infer<typeof requestOtpSchema>;
 export type VerifyOtpInput = z.infer<typeof verifyOtpSchema>;
 export type CompleteProfileInput = z.infer<typeof completeProfileSchema>;
+export type GoogleSignInInput = z.infer<typeof googleSignInSchema>;

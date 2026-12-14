@@ -69,3 +69,27 @@ vi.mock('../../src/modules/auth/email.provider', () => ({
     }),
   },
 }));
+
+vi.mock('google-auth-library', () => ({
+  OAuth2Client: class MockOAuth2Client {
+    async verifyIdToken({
+      idToken,
+      audience,
+    }: {
+      idToken: string;
+      audience?: string | string[];
+    }) {
+      const payload = memDb.googleIdTokens.get(idToken);
+      if (!payload) {
+        throw new Error('Invalid Google ID token');
+      }
+      const allowed = Array.isArray(audience) ? audience : audience ? [audience] : [];
+      if (allowed.length === 0 || !payload.aud || !allowed.includes(String(payload.aud))) {
+        throw new Error('Wrong recipient, payload audience != requiredAudience');
+      }
+      return {
+        getPayload: () => payload,
+      };
+    }
+  },
+}));

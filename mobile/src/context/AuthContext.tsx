@@ -1,4 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { GoogleSignin } from '@react-native-google-signin/google-signin';
+import { getGoogleWebClientId } from '../config/serverConfig';
 import { apiRequest, registerAuthCallbacks } from '../services/apiClient';
 import { authStorage } from '../services/authStorage';
 import { socketService } from '../services/socketService';
@@ -27,6 +29,7 @@ interface AuthContextValue {
     username: string;
     displayName: string;
   }) => Promise<void>;
+  signInWithGoogle: (idToken: string) => Promise<void>;
   logout: () => Promise<void>;
   reconnectSocket: () => Promise<void>;
 }
@@ -45,6 +48,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     socket.on('connect', () => setIsSocketConnected(true));
     socket.on('disconnect', () => setIsSocketConnected(false));
   }, []);
+
+  const establishSession = useCallback(
+    async (token: string, nextUser: AuthUser) => {
+      await authStorage.setSession(token, nextUser);
+      setAccessToken(token);
+      setUser(nextUser);
+      await bindSocket(token);
+    },
+    [bindSocket],
+  );
 
   useEffect(() => {
     registerAuthCallbacks({
@@ -120,14 +133,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
-      await authStorage.setSession(data.accessToken, data.user);
-      setAccessToken(data.accessToken);
-      setUser(data.user);
-      await bindSocket(data.accessToken);
+      await establishSession(data.accessToken, data.user);
 
       return { needsOnboarding: false };
     },
-    [bindSocket],
+    [establishSession],
   );
 
   const completeProfile = useCallback(
@@ -145,12 +155,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         },
       );
 
-      await authStorage.setSession(data.accessToken, data.user);
-      setAccessToken(data.accessToken);
-      setUser(data.user);
-      await bindSocket(data.accessToken);
+      await establishSession(data.accessToken, data.user);
     },
-    [bindSocket],
+    [establishSession],
+  );
+
+  const signInWithGoogle = useCallback(
+    async (idToken: string) => {
+      const data = await apiRequest<{ user: AuthUser; accessToken: string }>(
+        '/api/v1/auth/google',
+        {
+          method: 'POST',
+          auth: false,
+          body: { idToken },
+        },
+      );
+
+      await establishSession(data.accessToken, data.user);
+    },
+    [establishSession],
   );
 
   const logout = useCallback(async () => {
@@ -163,6 +186,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Clear local session regardless of network availability.
     } finally {
+      try {
+        if (GoogleSignin.hasPreviousSignIn()) {
+          const webClientId = await getGoogleWebClientId();
+          GoogleSignin.configure(webClientId ? { webClientId } : {});
+          await GoogleSignin.signOut();
+        }
+      } catch {
+        // Ignore if Google Sign-In wasn't configured or available.
+      }
       socketService.disconnect();
       setIsSocketConnected(false);
       await authStorage.clearSession();
@@ -187,6 +219,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         requestOtp,
         verifyOtp,
         completeProfile,
+        signInWithGoogle,
         logout,
         reconnectSocket,
       }}

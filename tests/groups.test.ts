@@ -63,6 +63,8 @@ describe('Users Search, Groups, RBAC & IDOR Prevention', () => {
     expect(page1.body.data.hasMore).toBe(true);
     expect(page1.body.data.nextCursor).toBeTruthy();
     expect(page1.body.data.users[0].email).toBeUndefined();
+    expect(page1.body.data.users[0].googleSub).toBeUndefined();
+    expect(page1.body.data.users[0].emailVerified).toBeUndefined();
     expect(page1.body.data.users[0].passwordHash).toBeUndefined();
 
     const page2 = await request(app)

@@ -12,6 +12,7 @@ export interface PublicUser {
 
 export interface AuthUser extends PublicUser {
   email: string;
+  emailVerified?: boolean;
   createdAt: string;
   updatedAt: string;
 }

@@ -11,14 +11,26 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { getServerUrl, setServerUrl } from '../config/serverConfig';
+import {
+  GoogleSignin,
+  isCancelledResponse,
+  isErrorWithCode,
+  isSuccessResponse,
+  statusCodes,
+} from '@react-native-google-signin/google-signin';
+import {
+  getGoogleWebClientId,
+  getServerUrl,
+  setGoogleWebClientId,
+  setServerUrl,
+} from '../config/serverConfig';
 import { useAuth } from '../context/AuthContext';
 import { ApiClientError } from '../services/apiClient';
 
 type AuthStep = 'email' | 'otp' | 'profile';
 
 export function AuthScreen() {
-  const { requestOtp, verifyOtp, completeProfile } = useAuth();
+  const { requestOtp, verifyOtp, completeProfile, signInWithGoogle } = useAuth();
   const [step, setStep] = useState<AuthStep>('email');
   const [email, setEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -28,14 +40,29 @@ export function AuthScreen() {
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [serverInput, setServerInput] = useState('');
+  const [googleClientIdInput, setGoogleClientIdInput] = useState('');
+  const [configuredGoogleClientId, setConfiguredGoogleClientId] = useState('');
   const [showServerPanel, setShowServerPanel] = useState(false);
   const [serverStatus, setServerStatus] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
+
+  const isBusy = submitting || googleSubmitting;
 
   useEffect(() => {
     void getServerUrl().then(setServerInput);
+    void getGoogleWebClientId().then((id) => {
+      setGoogleClientIdInput(id);
+      setConfiguredGoogleClientId(id);
+    });
   }, []);
+
+  useEffect(() => {
+    if (configuredGoogleClientId) {
+      GoogleSignin.configure({ webClientId: configuredGoogleClientId });
+    }
+  }, [configuredGoogleClientId]);
 
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
@@ -49,20 +76,115 @@ export function AuthScreen() {
     setErrorMessage(null);
     setServerStatus(null);
     try {
-      const saved = await setServerUrl(serverInput);
-      setServerInput(saved);
-      const res = await fetch(`${saved}/health/live`);
+      const savedUrl = await setServerUrl(serverInput);
+      setServerInput(savedUrl);
+      const savedGoogleClientId = await setGoogleWebClientId(googleClientIdInput);
+      setGoogleClientIdInput(savedGoogleClientId);
+      setConfiguredGoogleClientId(savedGoogleClientId);
+      if (savedGoogleClientId) {
+        GoogleSignin.configure({ webClientId: savedGoogleClientId });
+      }
+      const res = await fetch(`${savedUrl}/health/live`);
       if (res.ok) {
-        setServerStatus('Connected to Elites backend');
+        setServerStatus(
+          savedGoogleClientId
+            ? 'Connected to Elites backend (Google Sign-In configured)'
+            : 'Connected to Elites backend',
+        );
       } else {
         setServerStatus(`Saved, but health check returned ${res.status}`);
       }
     } catch (err) {
       setServerStatus(
-        err instanceof Error ? err.message : 'Unable to reach server URL',
+        err instanceof Error ? err.message : 'Unable to save settings or reach server URL',
       );
     }
-  }, [serverInput]);
+  }, [googleClientIdInput, serverInput]);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    if (isBusy) return;
+    setErrorMessage(null);
+    setGoogleSubmitting(true);
+    try {
+      let activeWebClientId = configuredGoogleClientId;
+      if (showServerPanel) {
+        if (serverInput.trim()) {
+          const savedUrl = await setServerUrl(serverInput);
+          setServerInput(savedUrl);
+        }
+        activeWebClientId = await setGoogleWebClientId(googleClientIdInput);
+        setGoogleClientIdInput(activeWebClientId);
+        setConfiguredGoogleClientId(activeWebClientId);
+      } else if (!activeWebClientId) {
+        activeWebClientId = await getGoogleWebClientId();
+        if (activeWebClientId) {
+          setConfiguredGoogleClientId(activeWebClientId);
+        }
+      }
+
+      if (!activeWebClientId) {
+        setErrorMessage(
+          'Google Sign-In is not configured yet. Expand "Configure Server & Google Auth" below to set your Google Web Client ID, or bake EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID into the build.',
+        );
+        return;
+      }
+
+      GoogleSignin.configure({ webClientId: activeWebClientId });
+      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      const response = await GoogleSignin.signIn();
+
+      if (isCancelledResponse(response) || !isSuccessResponse(response)) {
+        return;
+      }
+
+      const idToken = response.data.idToken;
+      if (!idToken) {
+        setErrorMessage(
+          'Google did not return an ID token. Verify your Google Web Client ID configuration.',
+        );
+        return;
+      }
+
+      await signInWithGoogle(idToken);
+    } catch (err) {
+      if (isErrorWithCode(err)) {
+        if (err.code === statusCodes.SIGN_IN_CANCELLED) {
+          return;
+        }
+        if (err.code === statusCodes.IN_PROGRESS) {
+          setErrorMessage('Google Sign-In is already in progress.');
+          return;
+        }
+        if (err.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+          setErrorMessage(
+            'Google Play Services is unavailable or outdated on this device.',
+          );
+          return;
+        }
+        if (err.code === '10') {
+          setErrorMessage(
+            'Google Sign-In configuration error (DEVELOPER_ERROR). Verify your Android OAuth SHA-1 fingerprint and Google Web Client ID.',
+          );
+          return;
+        }
+      }
+
+      setErrorMessage(
+        err instanceof ApiClientError || err instanceof Error
+          ? err.message
+          : 'Unable to sign in with Google',
+      );
+    } finally {
+      setGoogleSubmitting(false);
+    }
+  }, [
+    configuredGoogleClientId,
+    googleClientIdInput,
+    isBusy,
+    serverInput,
+    showServerPanel,
+    signInWithGoogle,
+  ]);
 
   const handleRequestOtp = useCallback(async () => {
     const trimmedEmail = email.trim();
@@ -150,13 +272,40 @@ export function AuthScreen() {
             </View>
             <Text style={styles.title}>Elites</Text>
             <Text style={styles.subtitle}>
-              Sign in with your email & 6-digit OTP
+              Sign in with Google or email OTP
             </Text>
           </View>
 
           <View style={styles.card}>
             {step === 'email' ? (
               <>
+                <Pressable
+                  onPress={() => void handleGoogleSignIn()}
+                  disabled={isBusy}
+                  style={({ pressed }) => [
+                    styles.googleBtn,
+                    isBusy ? styles.btnDisabled : null,
+                    pressed ? styles.pressed : null,
+                  ]}
+                >
+                  {googleSubmitting ? (
+                    <ActivityIndicator color="#0F172A" />
+                  ) : (
+                    <View style={styles.googleBtnContent}>
+                      <View style={styles.googleBadge}>
+                        <Text style={styles.googleBadgeText}>G</Text>
+                      </View>
+                      <Text style={styles.googleBtnText}>Continue with Google</Text>
+                    </View>
+                  )}
+                </Pressable>
+
+                <View style={styles.dividerRow}>
+                  <View style={styles.dividerLine} />
+                  <Text style={styles.dividerText}>or</Text>
+                  <View style={styles.dividerLine} />
+                </View>
+
                 <View style={styles.fieldGroup}>
                   <Text style={styles.label}>Email Address</Text>
                   <TextInput
@@ -184,10 +333,10 @@ export function AuthScreen() {
 
                 <Pressable
                   onPress={() => void handleRequestOtp()}
-                  disabled={submitting}
+                  disabled={isBusy}
                   style={({ pressed }) => [
                     styles.primaryBtn,
-                    submitting ? styles.btnDisabled : null,
+                    isBusy ? styles.btnDisabled : null,
                     pressed ? styles.pressed : null,
                   ]}
                 >
@@ -343,8 +492,8 @@ export function AuthScreen() {
           >
             <Text style={styles.serverToggleText}>
               {showServerPanel
-                ? 'Hide Backend Server Settings'
-                : 'Configure Backend Server URL'}
+                ? 'Hide Server & Google Auth Settings'
+                : 'Configure Server & Google Auth'}
             </Text>
           </Pressable>
 
@@ -365,6 +514,23 @@ export function AuthScreen() {
                 placeholderTextColor="#64748B"
                 style={styles.input}
               />
+
+              <Text style={styles.label}>Google Web Client ID (Optional)</Text>
+              <Text style={styles.helperText}>
+                Required for native Android Google Sign-In if not baked via
+                EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID. Use the Web application OAuth Client
+                ID from Google Cloud Console.
+              </Text>
+              <TextInput
+                value={googleClientIdInput}
+                onChangeText={setGoogleClientIdInput}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="1234567890-abcdef.apps.googleusercontent.com"
+                placeholderTextColor="#64748B"
+                style={styles.input}
+              />
+
               <Pressable
                 onPress={() => void handleSaveServerUrl()}
                 style={({ pressed }) => [
@@ -508,6 +674,58 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '700',
+  },
+  googleBtn: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  googleBtnContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  googleBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  googleBadgeText: {
+    color: '#2563EB',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  googleBtnText: {
+    color: '#0F172A',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginVertical: 2,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#334155',
+  },
+  dividerText: {
+    color: '#94A3B8',
+    fontSize: 12,
+    fontWeight: '600',
   },
   btnDisabled: {
     opacity: 0.6,

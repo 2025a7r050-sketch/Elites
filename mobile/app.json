@@ -39,7 +39,8 @@
           "photosPermission": "Allow Elites to access your photos and videos for sharing in group chats."
         }
       ],
-      "./plugins/withCleartextTraffic"
+      "./plugins/withCleartextTraffic",
+      "@react-native-google-signin/google-signin"
     ]
   }
 }

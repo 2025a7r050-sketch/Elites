@@ -87,6 +87,29 @@ describe('Environment Validation, XSS Sanitization & Security Headers', () => {
     expect(smtpEnv.SMTP_SECURE).toBe(true);
   });
 
+  it('parses GOOGLE_CLIENT_IDS into trimmed unique string[] with [] default', () => {
+    const unsetEnv = loadEnv({
+      ...process.env,
+      GOOGLE_CLIENT_IDS: undefined,
+    });
+    expect(unsetEnv.GOOGLE_CLIENT_IDS).toEqual([]);
+
+    const emptyEnv = loadEnv({
+      ...process.env,
+      GOOGLE_CLIENT_IDS: '  ,  ',
+    });
+    expect(emptyEnv.GOOGLE_CLIENT_IDS).toEqual([]);
+
+    const configuredEnv = loadEnv({
+      ...process.env,
+      GOOGLE_CLIENT_IDS: ' web-id.apps.googleusercontent.com , android-id.apps.googleusercontent.com , web-id.apps.googleusercontent.com ',
+    });
+    expect(configuredEnv.GOOGLE_CLIENT_IDS).toEqual([
+      'web-id.apps.googleusercontent.com',
+      'android-id.apps.googleusercontent.com',
+    ]);
+  });
+
   it('strips dangerous HTML tags/scripts and escapes angle brackets in text messages', () => {
     const clean = sanitizeMessageText(
       '<script>alert("xss")</script>Hello <b>Elites</b><img src=x onerror=alert(1)>',

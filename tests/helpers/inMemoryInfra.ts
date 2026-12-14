@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
-import type { GroupRole, MessageType } from '@prisma/client';
+import { Prisma, type GroupRole, type MessageType } from '@prisma/client';
 
 export interface MemUser {
   id: string;
   email: string;
+  googleSub: string | null;
+  emailVerified: boolean;
   username: string;
   displayName: string;
   avatarUrl: string | null;
@@ -72,6 +74,7 @@ export class InMemoryDatabase {
   redisSets = new Map<string, Set<string>>();
   redisRateLimits = new Map<string, { count: number; expiresAt: number }>();
   sentOtps: Array<{ email: string; code: string }> = [];
+  googleIdTokens = new Map<string, Record<string, any>>();
   private timeTick = 0;
 
   reset() {
@@ -85,6 +88,7 @@ export class InMemoryDatabase {
     this.redisSets.clear();
     this.redisRateLimits.clear();
     this.sentOtps = [];
+    this.googleIdTokens.clear();
     this.timeTick = 0;
   }
 
@@ -182,6 +186,37 @@ export class InMemoryDatabase {
   createPrismaMock() {
     const db = this;
 
+    const assertUniqueUserFields = (
+      candidate: { email?: string; username?: string; googleSub?: string | null },
+      excludeUserId?: string,
+    ) => {
+      for (const existing of db.users) {
+        if (excludeUserId && existing.id === excludeUserId) continue;
+        if (candidate.email !== undefined && existing.email === candidate.email) {
+          throw new Prisma.PrismaClientKnownRequestError(
+            'Unique constraint failed on the fields: (`email`)',
+            { code: 'P2002', clientVersion: '6.19.3', meta: { target: ['email'] } },
+          );
+        }
+        if (candidate.username !== undefined && existing.username === candidate.username) {
+          throw new Prisma.PrismaClientKnownRequestError(
+            'Unique constraint failed on the fields: (`username`)',
+            { code: 'P2002', clientVersion: '6.19.3', meta: { target: ['username'] } },
+          );
+        }
+        if (
+          candidate.googleSub !== undefined &&
+          candidate.googleSub !== null &&
+          existing.googleSub === candidate.googleSub
+        ) {
+          throw new Prisma.PrismaClientKnownRequestError(
+            'Unique constraint failed on the fields: (`google_sub`)',
+            { code: 'P2002', clientVersion: '6.19.3', meta: { target: ['google_sub'] } },
+          );
+        }
+      }
+    };
+
     const buildTx = (): any => ({
       user: {
         findUnique: async ({ where, select }: any) => {
@@ -209,10 +244,13 @@ export class InMemoryDatabase {
           return rows.map((r) => db.pickSelect(r, select));
         },
         create: async ({ data, select }: any) => {
+          assertUniqueUserFields(data);
           const now = db.nextTimestamp();
           const row: MemUser = {
             id: crypto.randomUUID(),
             email: data.email,
+            googleSub: data.googleSub ?? null,
+            emailVerified: data.emailVerified ?? false,
             username: data.username,
             displayName: data.displayName,
             avatarUrl: data.avatarUrl ?? null,
@@ -227,6 +265,7 @@ export class InMemoryDatabase {
         update: async ({ where, data, select }: any) => {
           const found = db.users.find((u) => db.matchesFilter(u, where));
           if (!found) throw new Error('User not found');
+          assertUniqueUserFields(data, found.id);
           Object.assign(found, data, { updatedAt: db.nextTimestamp() });
           return db.pickSelect(found, select);
         },
