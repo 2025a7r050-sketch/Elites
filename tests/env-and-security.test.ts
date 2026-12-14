@@ -32,6 +32,61 @@ describe('Environment Validation, XSS Sanitization & Security Headers', () => {
     ).toThrow(/COOKIE_SECURE=true/);
   });
 
+  it('validates Email OTP provider defaults and required resend/smtp credentials', () => {
+    const defaults = loadEnv({
+      ...process.env,
+      EMAIL_PROVIDER: undefined,
+      EMAIL_FROM: undefined,
+      SMTP_PORT: undefined,
+      SMTP_SECURE: undefined,
+      OTP_ECHO_IN_CONSOLE_MODE: undefined,
+    });
+    expect(defaults.EMAIL_PROVIDER).toBe('console');
+    expect(defaults.EMAIL_FROM).toBe('Elites <onboarding@resend.dev>');
+    expect(defaults.SMTP_PORT).toBe(587);
+    expect(defaults.SMTP_SECURE).toBe(false);
+    expect(defaults.OTP_ECHO_IN_CONSOLE_MODE).toBe(false);
+
+    expect(() =>
+      loadEnv({
+        ...process.env,
+        EMAIL_PROVIDER: 'resend',
+        RESEND_API_KEY: '',
+      }),
+    ).toThrow(/RESEND_API_KEY is required/);
+
+    const resendEnv = loadEnv({
+      ...process.env,
+      EMAIL_PROVIDER: 'resend',
+      RESEND_API_KEY: 're_test_key_12345',
+    });
+    expect(resendEnv.EMAIL_PROVIDER).toBe('resend');
+    expect(resendEnv.RESEND_API_KEY).toBe('re_test_key_12345');
+
+    expect(() =>
+      loadEnv({
+        ...process.env,
+        EMAIL_PROVIDER: 'smtp',
+        SMTP_HOST: 'smtp.gmail.com',
+        SMTP_USER: '',
+        SMTP_PASS: '',
+      }),
+    ).toThrow(/SMTP_HOST, SMTP_USER, and SMTP_PASS are required/);
+
+    const smtpEnv = loadEnv({
+      ...process.env,
+      EMAIL_PROVIDER: 'smtp',
+      SMTP_HOST: 'smtp.gmail.com',
+      SMTP_PORT: '465',
+      SMTP_SECURE: 'true',
+      SMTP_USER: 'elites@gmail.com',
+      SMTP_PASS: 'app-password',
+    });
+    expect(smtpEnv.EMAIL_PROVIDER).toBe('smtp');
+    expect(smtpEnv.SMTP_PORT).toBe(465);
+    expect(smtpEnv.SMTP_SECURE).toBe(true);
+  });
+
   it('strips dangerous HTML tags/scripts and escapes angle brackets in text messages', () => {
     const clean = sanitizeMessageText(
       '<script>alert("xss")</script>Hello <b>Elites</b><img src=x onerror=alert(1)>',

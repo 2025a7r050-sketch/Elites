@@ -14,10 +14,10 @@ const JWT_ISSUER = 'elites-api';
 const JWT_AUDIENCE = 'elites-client';
 const ONBOARDING_AUDIENCE = 'elites-onboarding';
 
-export function signOnboardingToken(phoneNumber: string): string {
+export function signOnboardingToken(email: string): string {
   return jwt.sign(
     {
-      sub: phoneNumber,
+      sub: email,
       type: 'onboarding',
     },
     env.JWT_ACCESS_SECRET,
@@ -30,7 +30,7 @@ export function signOnboardingToken(phoneNumber: string): string {
   );
 }
 
-export function verifyOnboardingToken(token: string): { phoneNumber: string } {
+export function verifyOnboardingToken(token: string): { email: string } {
   try {
     const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
       issuer: JWT_ISSUER,
@@ -46,7 +46,7 @@ export function verifyOnboardingToken(token: string): { phoneNumber: string } {
       throw new UnauthorizedError('Invalid onboarding token');
     }
 
-    return { phoneNumber: decoded.sub };
+    return { email: decoded.sub };
   } catch (error) {
     if (error instanceof UnauthorizedError) {
       throw error;

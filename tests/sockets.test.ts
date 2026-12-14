@@ -66,22 +66,22 @@ describe('Socket.IO Real-Time Engine, Presence & Room Sync', () => {
     });
   });
 
-  let socketPhoneCounter = 3000;
+  let socketEmailCounter = 3000;
 
   async function registerUser(username: string) {
     memDb.redisRateLimits.clear();
-    socketPhoneCounter += 1;
-    const phoneNumber = `+1415555${socketPhoneCounter}`;
+    socketEmailCounter += 1;
+    const email = `socketuser${socketEmailCounter}@example.com`;
 
     await request(app)
       .post('/api/v1/auth/otp/request')
-      .send({ phoneNumber })
+      .send({ email })
       .expect(200);
     const code = memDb.sentOtps[memDb.sentOtps.length - 1]!.code;
 
     const verify = await request(app)
       .post('/api/v1/auth/otp/verify')
-      .send({ phoneNumber, code })
+      .send({ email, code })
       .expect(200);
 
     const res = await request(app)

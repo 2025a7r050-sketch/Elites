@@ -15,12 +15,12 @@ import { getServerUrl, setServerUrl } from '../config/serverConfig';
 import { useAuth } from '../context/AuthContext';
 import { ApiClientError } from '../services/apiClient';
 
-type AuthStep = 'phone' | 'otp' | 'profile';
+type AuthStep = 'email' | 'otp' | 'profile';
 
 export function AuthScreen() {
   const { requestOtp, verifyOtp, completeProfile } = useAuth();
-  const [step, setStep] = useState<AuthStep>('phone');
-  const [phoneNumber, setPhoneNumber] = useState('+91');
+  const [step, setStep] = useState<AuthStep>('email');
+  const [email, setEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
@@ -65,13 +65,19 @@ export function AuthScreen() {
   }, [serverInput]);
 
   const handleRequestOtp = useCallback(async () => {
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setErrorMessage('Please enter your email address');
+      return;
+    }
     setErrorMessage(null);
     setSubmitting(true);
     try {
-      if (serverInput.trim()) {
-        await setServerUrl(serverInput);
+      if (showServerPanel && serverInput.trim()) {
+        const saved = await setServerUrl(serverInput);
+        setServerInput(saved);
       }
-      const res = await requestOtp(phoneNumber.trim());
+      const res = await requestOtp(trimmedEmail);
       setCooldownSeconds(res.retryAfterSeconds ?? 30);
       setDevOtpHint(res.devOtp ?? null);
       setOtpCode('');
@@ -85,13 +91,13 @@ export function AuthScreen() {
     } finally {
       setSubmitting(false);
     }
-  }, [phoneNumber, requestOtp, serverInput]);
+  }, [email, requestOtp, serverInput, showServerPanel]);
 
   const handleVerifyOtp = useCallback(async () => {
     setErrorMessage(null);
     setSubmitting(true);
     try {
-      const result = await verifyOtp(phoneNumber.trim(), otpCode.trim());
+      const result = await verifyOtp(email.trim(), otpCode.trim());
       if (result.needsOnboarding && result.onboardingToken) {
         setOnboardingToken(result.onboardingToken);
         setStep('profile');
@@ -105,7 +111,7 @@ export function AuthScreen() {
     } finally {
       setSubmitting(false);
     }
-  }, [otpCode, phoneNumber, verifyOtp]);
+  }, [email, otpCode, verifyOtp]);
 
   const handleCompleteProfile = useCallback(async () => {
     if (!onboardingToken) return;
@@ -144,26 +150,29 @@ export function AuthScreen() {
             </View>
             <Text style={styles.title}>Elites</Text>
             <Text style={styles.subtitle}>
-              Sign in with your phone number & 6-digit OTP
+              Sign in with your email & 6-digit OTP
             </Text>
           </View>
 
           <View style={styles.card}>
-            {step === 'phone' ? (
+            {step === 'email' ? (
               <>
                 <View style={styles.fieldGroup}>
-                  <Text style={styles.label}>Phone Number (E.164 format)</Text>
+                  <Text style={styles.label}>Email Address</Text>
                   <TextInput
-                    value={phoneNumber}
-                    onChangeText={setPhoneNumber}
-                    keyboardType="phone-pad"
-                    autoComplete="tel"
-                    placeholder="+919876543210"
+                    value={email}
+                    onChangeText={setEmail}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="email"
+                    textContentType="emailAddress"
+                    placeholder="you@example.com"
                     placeholderTextColor="#64748B"
                     style={styles.input}
                   />
                   <Text style={styles.helperText}>
-                    Include country code (e.g. +91 for India, +1 for US).
+                    We&apos;ll email you a 6-digit verification code (no SMS fees).
                   </Text>
                 </View>
 
@@ -194,7 +203,7 @@ export function AuthScreen() {
             {step === 'otp' ? (
               <>
                 <Text style={styles.helperText}>
-                  Enter the 6-digit verification code sent to {phoneNumber.trim()}.
+                  Enter the 6-digit verification code sent to {email.trim()}.
                 </Text>
 
                 {devOtpHint ? (
@@ -213,7 +222,7 @@ export function AuthScreen() {
                     keyboardType="number-pad"
                     maxLength={6}
                     textContentType="oneTimeCode"
-                    autoComplete="sms-otp"
+                    autoComplete="one-time-code"
                     placeholder="123456"
                     placeholderTextColor="#64748B"
                     style={[styles.input, styles.otpInput]}
@@ -247,12 +256,12 @@ export function AuthScreen() {
                 <View style={styles.rowActions}>
                   <Pressable
                     onPress={() => {
-                      setStep('phone');
+                      setStep('email');
                       setErrorMessage(null);
                       setDevOtpHint(null);
                     }}
                   >
-                    <Text style={styles.linkText}>Change Number</Text>
+                    <Text style={styles.linkText}>Change Email</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => void handleRequestOtp()}
@@ -276,7 +285,7 @@ export function AuthScreen() {
             {step === 'profile' ? (
               <>
                 <Text style={styles.helperText}>
-                  Phone verified! Choose your username and display name to join Elites.
+                  Email verified! Choose your username and display name to join Elites.
                 </Text>
 
                 <View style={styles.fieldGroup}>
@@ -343,15 +352,16 @@ export function AuthScreen() {
             <View style={styles.serverCard}>
               <Text style={styles.label}>Elites API Server URL</Text>
               <Text style={styles.helperText}>
-                Use http://10.0.2.2:4000 for Android emulator, your PC LAN IP (e.g.
-                http://192.168.1.25:4000), or your deployed HTTPS domain.
+                Defaults to https://elites-api-production.up.railway.app. For local
+                testing, use http://10.0.2.2:4000 (Android emulator) or your PC LAN
+                IP (e.g. http://192.168.1.25:4000).
               </Text>
               <TextInput
                 value={serverInput}
                 onChangeText={setServerInput}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder="https://api.elites.example.com"
+                placeholder="https://elites-api-production.up.railway.app"
                 placeholderTextColor="#64748B"
                 style={styles.input}
               />

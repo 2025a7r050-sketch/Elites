@@ -20,11 +20,11 @@ import type {
   RequestOtpInput,
   VerifyOtpInput,
 } from './auth.schema';
-import { smsProvider } from './sms.provider';
+import { emailProvider } from './email.provider';
 
 export const SAFE_USER_SELECT = {
   id: true,
-  phoneNumber: true,
+  email: true,
   username: true,
   displayName: true,
   avatarUrl: true,
@@ -49,13 +49,13 @@ interface StoredOtpChallenge {
   expiresAt: number;
 }
 
-const otpChallengeKey = (phoneNumber: string) => `otp:challenge:${phoneNumber}`;
-const otpCooldownKey = (phoneNumber: string) => `otp:cooldown:${phoneNumber}`;
+const otpChallengeKey = (email: string) => `otp:challenge:${email}`;
+const otpCooldownKey = (email: string) => `otp:cooldown:${email}`;
 
-function hashOtpCode(phoneNumber: string, code: string): string {
+function hashOtpCode(email: string, code: string): string {
   return crypto
     .createHmac('sha256', env.JWT_REFRESH_SECRET)
-    .update(`${phoneNumber}:${code}`)
+    .update(`${email}:${code}`)
     .digest('hex');
 }
 
@@ -74,8 +74,8 @@ function computeRefreshExpiry(): Date {
 
 export const authService = {
   async requestOtp(input: RequestOtpInput) {
-    const { phoneNumber } = input;
-    const cooldownKey = otpCooldownKey(phoneNumber);
+    const { email } = input;
+    const cooldownKey = otpCooldownKey(email);
 
     const existingCooldown = await redis.get(cooldownKey);
     if (existingCooldown) {
@@ -89,26 +89,32 @@ export const authService = {
     const expiresAt = Date.now() + env.OTP_TTL_SECONDS * 1000;
 
     const challenge: StoredOtpChallenge = {
-      codeHash: hashOtpCode(phoneNumber, code),
+      codeHash: hashOtpCode(email, code),
       attempts: 0,
       expiresAt,
     };
 
+    const challengeKey = otpChallengeKey(email);
     await redis.set(
-      otpChallengeKey(phoneNumber),
+      challengeKey,
       JSON.stringify(challenge),
       'EX',
       env.OTP_TTL_SECONDS,
     );
     await redis.set(cooldownKey, '1', 'EX', env.OTP_COOLDOWN_SECONDS);
 
-    await smsProvider.sendOtp(phoneNumber, code, env.OTP_TTL_SECONDS);
+    try {
+      await emailProvider.sendOtp(email, code, env.OTP_TTL_SECONDS);
+    } catch (error) {
+      await redis.del(challengeKey, cooldownKey).catch(() => undefined);
+      throw error;
+    }
 
     return {
       message: 'Verification code sent',
       expiresInSeconds: env.OTP_TTL_SECONDS,
       retryAfterSeconds: env.OTP_COOLDOWN_SECONDS,
-      ...(env.SMS_PROVIDER === 'console' &&
+      ...(env.EMAIL_PROVIDER === 'console' &&
       (env.NODE_ENV === 'development' || env.OTP_ECHO_IN_CONSOLE_MODE)
         ? { devOtp: code }
         : {}),
@@ -116,8 +122,8 @@ export const authService = {
   },
 
   async verifyOtp(input: VerifyOtpInput) {
-    const { phoneNumber, code } = input;
-    const cKey = otpChallengeKey(phoneNumber);
+    const { email, code } = input;
+    const cKey = otpChallengeKey(email);
 
     const rawChallenge = await redis.get(cKey);
     if (!rawChallenge) {
@@ -137,7 +143,7 @@ export const authService = {
       throw new UnauthorizedError('Verification code expired');
     }
 
-    const incomingHash = hashOtpCode(phoneNumber, code);
+    const incomingHash = hashOtpCode(email, code);
     const isMatch = timingSafeHexEquals(incomingHash, challenge.codeHash);
 
     if (!isMatch) {
@@ -167,15 +173,15 @@ export const authService = {
     }
 
     // Consume OTP challenge & cooldown once verified
-    await redis.del(cKey, otpCooldownKey(phoneNumber));
+    await redis.del(cKey, otpCooldownKey(email));
 
     const existingUser = await prisma.user.findUnique({
-      where: { phoneNumber },
+      where: { email },
       select: SAFE_USER_SELECT,
     });
 
     if (!existingUser) {
-      const onboardingToken = signOnboardingToken(phoneNumber);
+      const onboardingToken = signOnboardingToken(email);
       return {
         needsOnboarding: true as const,
         onboardingToken,
@@ -209,18 +215,18 @@ export const authService = {
   },
 
   async completeProfile(input: CompleteProfileInput) {
-    const { phoneNumber } = verifyOnboardingToken(input.onboardingToken);
+    const { email } = verifyOnboardingToken(input.onboardingToken);
 
     const existing = await prisma.user.findFirst({
       where: {
-        OR: [{ phoneNumber }, { username: input.username }],
+        OR: [{ email }, { username: input.username }],
       },
-      select: { id: true, phoneNumber: true, username: true },
+      select: { id: true, email: true, username: true },
     });
 
     if (existing) {
-      if (existing.phoneNumber === phoneNumber) {
-        throw new ConflictError('An account for this phone number already exists');
+      if (existing.email === email) {
+        throw new ConflictError('An account for this email address already exists');
       }
       throw new ConflictError('That username is already taken');
     }
@@ -232,7 +238,7 @@ export const authService = {
     const user = await prisma.$transaction(async (tx) => {
       const created = await tx.user.create({
         data: {
-          phoneNumber,
+          email,
           username: input.username,
           displayName: input.displayName,
           avatarUrl: input.avatarUrl ?? null,

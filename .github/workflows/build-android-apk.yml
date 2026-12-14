@@ -6,7 +6,7 @@ on:
       api_url:
         description: 'Default Elites backend API URL bundled into the APK (also editable in-app)'
         required: false
-        default: 'http://10.0.2.2:4000'
+        default: 'https://elites-api-production.up.railway.app'
   push:
     branches:
       - main
@@ -57,13 +57,13 @@ jobs:
       - name: Generate native Android project (Expo CNG)
         working-directory: mobile
         env:
-          EXPO_PUBLIC_API_URL: ${{ github.event.inputs.api_url || vars.ELITES_API_URL || 'http://10.0.2.2:4000' }}
+          EXPO_PUBLIC_API_URL: ${{ github.event.inputs.api_url || vars.ELITES_API_URL || 'https://elites-api-production.up.railway.app' }}
         run: npx expo prebuild --platform android --clean --no-install
 
       - name: Build standalone release APK
         working-directory: mobile/android
         env:
-          EXPO_PUBLIC_API_URL: ${{ github.event.inputs.api_url || vars.ELITES_API_URL || 'http://10.0.2.2:4000' }}
+          EXPO_PUBLIC_API_URL: ${{ github.event.inputs.api_url || vars.ELITES_API_URL || 'https://elites-api-production.up.railway.app' }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon

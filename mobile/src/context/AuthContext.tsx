@@ -20,8 +20,8 @@ interface AuthContextValue {
   accessToken: string | null;
   isRestoring: boolean;
   isSocketConnected: boolean;
-  requestOtp: (phoneNumber: string) => Promise<RequestOtpResult>;
-  verifyOtp: (phoneNumber: string, code: string) => Promise<VerifyOtpResult>;
+  requestOtp: (email: string) => Promise<RequestOtpResult>;
+  verifyOtp: (email: string, code: string) => Promise<VerifyOtpResult>;
   completeProfile: (input: {
     onboardingToken: string;
     username: string;
@@ -94,23 +94,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [bindSocket]);
 
-  const requestOtp = useCallback(async (phoneNumber: string) => {
+  const requestOtp = useCallback(async (email: string) => {
     return apiRequest<RequestOtpResult>('/api/v1/auth/otp/request', {
       method: 'POST',
       auth: false,
-      body: { phoneNumber },
+      body: { email },
     });
   }, []);
 
   const verifyOtp = useCallback(
-    async (phoneNumber: string, code: string): Promise<VerifyOtpResult> => {
+    async (email: string, code: string): Promise<VerifyOtpResult> => {
       const data = await apiRequest<
         | { needsOnboarding: true; onboardingToken: string }
         | { needsOnboarding: false; user: AuthUser; accessToken: string }
       >('/api/v1/auth/otp/verify', {
         method: 'POST',
         auth: false,
-        body: { phoneNumber, code },
+        body: { email, code },
       });
 
       if (data.needsOnboarding) {

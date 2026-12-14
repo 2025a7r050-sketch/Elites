@@ -3,7 +3,7 @@ import type { GroupRole, MessageType } from '@prisma/client';
 
 export interface MemUser {
   id: string;
-  phoneNumber: string;
+  email: string;
   username: string;
   displayName: string;
   avatarUrl: string | null;
@@ -71,7 +71,7 @@ export class InMemoryDatabase {
   redisStrings = new Map<string, { value: string; expiresAt?: number }>();
   redisSets = new Map<string, Set<string>>();
   redisRateLimits = new Map<string, { count: number; expiresAt: number }>();
-  sentOtps: Array<{ phoneNumber: string; code: string }> = [];
+  sentOtps: Array<{ email: string; code: string }> = [];
   private timeTick = 0;
 
   reset() {
@@ -212,7 +212,7 @@ export class InMemoryDatabase {
           const now = db.nextTimestamp();
           const row: MemUser = {
             id: crypto.randomUUID(),
-            phoneNumber: data.phoneNumber,
+            email: data.email,
             username: data.username,
             displayName: data.displayName,
             avatarUrl: data.avatarUrl ?? null,

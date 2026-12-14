@@ -3,22 +3,22 @@ import request from 'supertest';
 import { memDb } from './helpers/mockModules';
 import { createApp } from '../src/app';
 
-let phoneCounter = 2000;
+let emailCounter = 2000;
 
 async function registerUser(app: ReturnType<typeof createApp>, username: string) {
   memDb.redisRateLimits.clear();
-  phoneCounter += 1;
-  const phoneNumber = `+1415555${phoneCounter}`;
+  emailCounter += 1;
+  const email = `mediauser${emailCounter}@example.com`;
 
   await request(app)
     .post('/api/v1/auth/otp/request')
-    .send({ phoneNumber })
+    .send({ email })
     .expect(200);
   const code = memDb.sentOtps[memDb.sentOtps.length - 1]!.code;
 
   const verify = await request(app)
     .post('/api/v1/auth/otp/verify')
-    .send({ phoneNumber, code })
+    .send({ email, code })
     .expect(200);
 
   const res = await request(app)

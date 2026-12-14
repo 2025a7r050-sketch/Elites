@@ -12,17 +12,17 @@ function extractRefreshCookie(setCookieHeader: string[] | undefined): string {
   return cookieLine!.split(';')[0]!;
 }
 
-describe('Phone Number + OTP Auth & Refresh Token Rotation', () => {
+describe('Email + OTP Auth & Refresh Token Rotation', () => {
   const app = createApp();
 
   beforeEach(() => {
     memDb.reset();
   });
 
-  it('onboards a new user via phone + 6-digit OTP without pre-auth enumeration and sets HTTP-only refresh cookie', async () => {
+  it('onboards a new user via email + 6-digit OTP without pre-auth enumeration and sets HTTP-only refresh cookie', async () => {
     const reqRes = await request(app)
       .post('/api/v1/auth/otp/request')
-      .send({ phoneNumber: '+91 98765 43210' })
+      .send({ email: '  Alice.Dev@Example.COM  ' })
       .expect(200);
 
     expect(reqRes.body.success).toBe(true);
@@ -31,14 +31,14 @@ describe('Phone Number + OTP Auth & Refresh Token Rotation', () => {
     expect(reqRes.body.data.needsOnboarding).toBeUndefined();
     expect(reqRes.body.data.devOtp).toBeUndefined();
 
-    const sent = memDb.sentOtps.find((o) => o.phoneNumber === '+919876543210');
+    const sent = memDb.sentOtps.find((o) => o.email === 'alice.dev@example.com');
     expect(sent).toBeDefined();
     expect(sent!.code).toMatch(/^\d{6}$/);
 
-    // Verify OTP -> returns onboardingToken for new phone number
+    // Verify OTP -> returns onboardingToken for new email
     const verifyRes = await request(app)
       .post('/api/v1/auth/otp/verify')
-      .send({ phoneNumber: '+919876543210', code: sent!.code })
+      .send({ email: 'alice.dev@example.com', code: sent!.code })
       .expect(200);
 
     expect(verifyRes.body.data.needsOnboarding).toBe(true);
@@ -47,7 +47,7 @@ describe('Phone Number + OTP Auth & Refresh Token Rotation', () => {
     // OTP cannot be replayed a second time
     await request(app)
       .post('/api/v1/auth/otp/verify')
-      .send({ phoneNumber: '+919876543210', code: sent!.code })
+      .send({ email: 'alice.dev@example.com', code: sent!.code })
       .expect(401);
 
     // Complete profile -> creates user + issues tokens
@@ -61,30 +61,41 @@ describe('Phone Number + OTP Auth & Refresh Token Rotation', () => {
       .expect(201);
 
     expect(completeRes.body.data.accessToken).toEqual(expect.any(String));
-    expect(completeRes.body.data.user.phoneNumber).toBe('+919876543210');
+    expect(completeRes.body.data.user.email).toBe('alice.dev@example.com');
     expect(completeRes.body.data.user.username).toBe('alice_01');
     expect(completeRes.body.data.user.displayName).toBe('Alice Dev');
     extractRefreshCookie(completeRes.headers['set-cookie'] as unknown as string[]);
   });
 
+  it('rejects malformed email addresses with 400 validation error', async () => {
+    const res = await request(app)
+      .post('/api/v1/auth/otp/request')
+      .send({ email: 'not-an-email' })
+      .expect(400);
+
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
   it('logs in returning users directly after OTP verification and enforces resend cooldown', async () => {
+    const email = 'bob@example.com';
+
     // Register initial user
     await request(app)
       .post('/api/v1/auth/otp/request')
-      .send({ phoneNumber: '+14155552671' })
+      .send({ email })
       .expect(200);
     const code1 = memDb.sentOtps[0]!.code;
 
     // Immediate resend hits 30s cooldown
     const cooldownRes = await request(app)
       .post('/api/v1/auth/otp/request')
-      .send({ phoneNumber: '+14155552671' })
+      .send({ email })
       .expect(429);
     expect(cooldownRes.body.error.code).toBe('RATE_LIMIT_EXCEEDED');
 
     const v1 = await request(app)
       .post('/api/v1/auth/otp/verify')
-      .send({ phoneNumber: '+14155552671', code: code1 })
+      .send({ email, code: code1 })
       .expect(200);
 
     await request(app)
@@ -99,25 +110,27 @@ describe('Phone Number + OTP Auth & Refresh Token Rotation', () => {
     // Returning user logs in directly via OTP (cooldown was cleared on verify)
     await request(app)
       .post('/api/v1/auth/otp/request')
-      .send({ phoneNumber: '+14155552671' })
+      .send({ email })
       .expect(200);
     const code2 = memDb.sentOtps[1]!.code;
 
     const loginVerify = await request(app)
       .post('/api/v1/auth/otp/verify')
-      .send({ phoneNumber: '+14155552671', code: code2 })
+      .send({ email, code: code2 })
       .expect(200);
 
     expect(loginVerify.body.data.needsOnboarding).toBe(false);
+    expect(loginVerify.body.data.user.email).toBe(email);
     expect(loginVerify.body.data.user.username).toBe('bob_dev');
     expect(loginVerify.body.data.accessToken).toEqual(expect.any(String));
     extractRefreshCookie(loginVerify.headers['set-cookie'] as unknown as string[]);
   });
 
   it('invalidates OTP after maximum wrong attempts to block brute force', async () => {
+    const email = 'lockout@example.com';
     await request(app)
       .post('/api/v1/auth/otp/request')
-      .send({ phoneNumber: '+14155550199' })
+      .send({ email })
       .expect(200);
     const realCode = memDb.sentOtps[0]!.code;
     const wrongCode = realCode === '000000' ? '111111' : '000000';
@@ -125,25 +138,26 @@ describe('Phone Number + OTP Auth & Refresh Token Rotation', () => {
     for (let i = 0; i < 5; i += 1) {
       await request(app)
         .post('/api/v1/auth/otp/verify')
-        .send({ phoneNumber: '+14155550199', code: wrongCode })
+        .send({ email, code: wrongCode })
         .expect(401);
     }
 
     // Even the real code is rejected now because the challenge was burned
     await request(app)
       .post('/api/v1/auth/otp/verify')
-      .send({ phoneNumber: '+14155550199', code: realCode })
+      .send({ email, code: realCode })
       .expect(401);
   });
 
   it('rotates refresh tokens, revokes all sessions on replay attack, and enforces 10 req/min rate limit', async () => {
+    const email = 'carol@example.com';
     await request(app)
       .post('/api/v1/auth/otp/request')
-      .send({ phoneNumber: '+14155550101' })
+      .send({ email })
       .expect(200);
     const vRes = await request(app)
       .post('/api/v1/auth/otp/verify')
-      .send({ phoneNumber: '+14155550101', code: memDb.sentOtps[0]!.code })
+      .send({ email, code: memDb.sentOtps[0]!.code })
       .expect(200);
     const reg = await request(app)
       .post('/api/v1/auth/otp/complete-profile')
@@ -181,13 +195,13 @@ describe('Phone Number + OTP Auth & Refresh Token Rotation', () => {
     for (let i = 0; i < 4; i += 1) {
       await request(app)
         .post('/api/v1/auth/otp/request')
-        .send({ phoneNumber: `+1415555020${i}` })
+        .send({ email: `ratelimit${i}@example.com` })
         .expect(200);
     }
 
     const blocked = await request(app)
       .post('/api/v1/auth/otp/request')
-      .send({ phoneNumber: '+14155550299' })
+      .send({ email: 'ratelimit-blocked@example.com' })
       .expect(429);
     expect(blocked.body.error.code).toBe('RATE_LIMIT_EXCEEDED');
   });

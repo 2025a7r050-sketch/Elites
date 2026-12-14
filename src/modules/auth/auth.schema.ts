@@ -1,24 +1,24 @@
 import { z } from 'zod';
 import { sanitizePlainText } from '../../utils/sanitize';
 
-const E164_PHONE_REGEX = /^\+[1-9]\d{6,14}$/;
 const USERNAME_REGEX = /^[a-zA-Z0-9_.-]+$/;
 
-const phoneNumberSchema = z
+const emailSchema = z
   .string()
   .trim()
-  .transform((val) => val.replace(/[\s()-]/g, ''))
-  .refine(
-    (val) => E164_PHONE_REGEX.test(val),
-    'Phone number must be in valid international E.164 format (e.g. +919876543210)',
+  .toLowerCase()
+  .pipe(
+    z
+      .email('Please enter a valid email address')
+      .max(255, 'Email address cannot exceed 255 characters'),
   );
 
 export const requestOtpSchema = z.object({
-  phoneNumber: phoneNumberSchema,
+  email: emailSchema,
 });
 
 export const verifyOtpSchema = z.object({
-  phoneNumber: phoneNumberSchema,
+  email: emailSchema,
   code: z
     .string()
     .trim()

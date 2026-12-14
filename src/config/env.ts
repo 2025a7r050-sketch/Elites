@@ -51,12 +51,21 @@ const envSchema = z
     OTP_COOLDOWN_SECONDS: z.coerce.number().int().min(10).max(300).default(30),
     OTP_MAX_ATTEMPTS: z.coerce.number().int().min(3).max(10).default(5),
     OTP_ECHO_IN_CONSOLE_MODE: booleanStringSchema.default(false),
-    SMS_PROVIDER: z.enum(['console', 'twilio', 'webhook']).default('console'),
-    SMS_WEBHOOK_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
-    SMS_WEBHOOK_SECRET: z.string().min(16).optional().or(z.literal('').transform(() => undefined)),
-    TWILIO_ACCOUNT_SID: z.string().min(1).optional().or(z.literal('').transform(() => undefined)),
-    TWILIO_AUTH_TOKEN: z.string().min(1).optional().or(z.literal('').transform(() => undefined)),
-    TWILIO_FROM_NUMBER: z.string().min(1).optional().or(z.literal('').transform(() => undefined)),
+    EMAIL_PROVIDER: z.enum(['console', 'resend', 'smtp']).default('console'),
+    EMAIL_FROM: z
+      .string()
+      .trim()
+      .min(1)
+      .default('Elites <onboarding@resend.dev>')
+      .or(z.literal('').transform(() => 'Elites <onboarding@resend.dev>')),
+    RESEND_API_KEY: z.string().min(1).optional().or(z.literal('').transform(() => undefined)),
+    SMTP_HOST: z.string().min(1).optional().or(z.literal('').transform(() => undefined)),
+    SMTP_PORT: z
+      .union([z.literal('').transform(() => 587), z.coerce.number().int().min(1).max(65535)])
+      .default(587),
+    SMTP_SECURE: booleanStringSchema.default(false).or(z.literal('').transform(() => false)),
+    SMTP_USER: z.string().min(1).optional().or(z.literal('').transform(() => undefined)),
+    SMTP_PASS: z.string().min(1).optional().or(z.literal('').transform(() => undefined)),
 
     COOKIE_SECURE: booleanStringSchema.optional(),
     COOKIE_SAME_SITE: z.enum(['strict', 'lax', 'none']).default('lax'),
@@ -99,22 +108,21 @@ const envSchema = z
         message: 'COOKIE_SAME_SITE="none" requires COOKIE_SECURE=true',
       });
     }
+    if (data.EMAIL_PROVIDER === 'resend' && !data.RESEND_API_KEY) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['RESEND_API_KEY'],
+        message: 'RESEND_API_KEY is required when EMAIL_PROVIDER=resend',
+      });
+    }
     if (
-      data.SMS_PROVIDER === 'twilio' &&
-      (!data.TWILIO_ACCOUNT_SID || !data.TWILIO_AUTH_TOKEN || !data.TWILIO_FROM_NUMBER)
+      data.EMAIL_PROVIDER === 'smtp' &&
+      (!data.SMTP_HOST || !data.SMTP_USER || !data.SMTP_PASS)
     ) {
       ctx.addIssue({
         code: 'custom',
-        path: ['SMS_PROVIDER'],
-        message:
-          'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM_NUMBER are required when SMS_PROVIDER=twilio',
-      });
-    }
-    if (data.SMS_PROVIDER === 'webhook' && !data.SMS_WEBHOOK_URL) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['SMS_WEBHOOK_URL'],
-        message: 'SMS_WEBHOOK_URL is required when SMS_PROVIDER=webhook',
+        path: ['EMAIL_PROVIDER'],
+        message: 'SMTP_HOST, SMTP_USER, and SMTP_PASS are required when EMAIL_PROVIDER=smtp',
       });
     }
   });
