@@ -108,7 +108,8 @@ export const authService = {
       message: 'Verification code sent',
       expiresInSeconds: env.OTP_TTL_SECONDS,
       retryAfterSeconds: env.OTP_COOLDOWN_SECONDS,
-      ...(env.NODE_ENV === 'development' && env.SMS_PROVIDER === 'console'
+      ...(env.SMS_PROVIDER === 'console' &&
+      (env.NODE_ENV === 'development' || env.OTP_ECHO_IN_CONSOLE_MODE)
         ? { devOtp: code }
         : {}),
     };

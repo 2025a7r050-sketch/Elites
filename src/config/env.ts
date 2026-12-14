@@ -50,6 +50,7 @@ const envSchema = z
     OTP_TTL_SECONDS: z.coerce.number().int().min(60).max(900).default(300),
     OTP_COOLDOWN_SECONDS: z.coerce.number().int().min(10).max(300).default(30),
     OTP_MAX_ATTEMPTS: z.coerce.number().int().min(3).max(10).default(5),
+    OTP_ECHO_IN_CONSOLE_MODE: booleanStringSchema.default(false),
     SMS_PROVIDER: z.enum(['console', 'twilio', 'webhook']).default('console'),
     SMS_WEBHOOK_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
     SMS_WEBHOOK_SECRET: z.string().min(16).optional().or(z.literal('').transform(() => undefined)),

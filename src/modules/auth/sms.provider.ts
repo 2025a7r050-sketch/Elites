@@ -16,7 +16,7 @@ export const smsProvider = {
           provider: 'console',
           phone: maskPhoneNumber(phoneNumber),
           ttlSeconds,
-          ...(env.NODE_ENV !== 'production' ? { otpCode: code } : {}),
+          otpCode: code,
         },
         'Dispatched OTP verification code (console SMS provider)',
       );
