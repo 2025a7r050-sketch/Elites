@@ -1,30 +1,31 @@
-import argon2 from 'argon2';
+import crypto from 'node:crypto';
 import { prisma } from '../../config/database';
 import { env } from '../../config/env';
-import { ConflictError, UnauthorizedError } from '../../utils/errors';
+import { redis } from '../../config/redis';
+import {
+  ConflictError,
+  TooManyRequestsError,
+  UnauthorizedError,
+} from '../../utils/errors';
 import {
   generateOpaqueRefreshToken,
   hashRefreshToken,
   signAccessToken,
+  signOnboardingToken,
+  verifyOnboardingToken,
 } from '../../utils/jwt';
 import { logger } from '../../utils/logger';
-import type { LoginInput, RegisterInput } from './auth.schema';
-
-const ARGON2_OPTIONS = {
-  type: argon2.argon2id,
-  memoryCost: 65536,
-  timeCost: 3,
-  parallelism: 1,
-} as const satisfies argon2.HashOptions;
-
-// Precomputed valid Argon2id hash used to equalize timing when a login account does not exist.
-const DUMMY_ARGON2_HASH =
-  '$argon2id$v=19$m=65536,t=3,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+import type {
+  CompleteProfileInput,
+  RequestOtpInput,
+  VerifyOtpInput,
+} from './auth.schema';
+import { smsProvider } from './sms.provider';
 
 export const SAFE_USER_SELECT = {
   id: true,
+  phoneNumber: true,
   username: true,
-  email: true,
   displayName: true,
   avatarUrl: true,
   isOnline: true,
@@ -42,6 +43,29 @@ export const PUBLIC_USER_SELECT = {
   lastSeen: true,
 } as const;
 
+interface StoredOtpChallenge {
+  codeHash: string;
+  attempts: number;
+  expiresAt: number;
+}
+
+const otpChallengeKey = (phoneNumber: string) => `otp:challenge:${phoneNumber}`;
+const otpCooldownKey = (phoneNumber: string) => `otp:cooldown:${phoneNumber}`;
+
+function hashOtpCode(phoneNumber: string, code: string): string {
+  return crypto
+    .createHmac('sha256', env.JWT_REFRESH_SECRET)
+    .update(`${phoneNumber}:${code}`)
+    .digest('hex');
+}
+
+function timingSafeHexEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'hex');
+  const bufB = Buffer.from(b, 'hex');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function computeRefreshExpiry(): Date {
   const expiresAt = new Date();
   expiresAt.setDate(expiresAt.getDate() + env.JWT_REFRESH_EXPIRES_DAYS);
@@ -49,19 +73,157 @@ function computeRefreshExpiry(): Date {
 }
 
 export const authService = {
-  async register(input: RegisterInput) {
+  async requestOtp(input: RequestOtpInput) {
+    const { phoneNumber } = input;
+    const cooldownKey = otpCooldownKey(phoneNumber);
+
+    const existingCooldown = await redis.get(cooldownKey);
+    if (existingCooldown) {
+      throw new TooManyRequestsError(
+        'Please wait before requesting another verification code',
+        env.OTP_COOLDOWN_SECONDS,
+      );
+    }
+
+    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+    const expiresAt = Date.now() + env.OTP_TTL_SECONDS * 1000;
+
+    const challenge: StoredOtpChallenge = {
+      codeHash: hashOtpCode(phoneNumber, code),
+      attempts: 0,
+      expiresAt,
+    };
+
+    await redis.set(
+      otpChallengeKey(phoneNumber),
+      JSON.stringify(challenge),
+      'EX',
+      env.OTP_TTL_SECONDS,
+    );
+    await redis.set(cooldownKey, '1', 'EX', env.OTP_COOLDOWN_SECONDS);
+
+    await smsProvider.sendOtp(phoneNumber, code, env.OTP_TTL_SECONDS);
+
+    return {
+      message: 'Verification code sent',
+      expiresInSeconds: env.OTP_TTL_SECONDS,
+      retryAfterSeconds: env.OTP_COOLDOWN_SECONDS,
+      ...(env.NODE_ENV === 'development' && env.SMS_PROVIDER === 'console'
+        ? { devOtp: code }
+        : {}),
+    };
+  },
+
+  async verifyOtp(input: VerifyOtpInput) {
+    const { phoneNumber, code } = input;
+    const cKey = otpChallengeKey(phoneNumber);
+
+    const rawChallenge = await redis.get(cKey);
+    if (!rawChallenge) {
+      throw new UnauthorizedError('Verification code expired or not requested');
+    }
+
+    let challenge: StoredOtpChallenge;
+    try {
+      challenge = JSON.parse(rawChallenge) as StoredOtpChallenge;
+    } catch {
+      await redis.del(cKey);
+      throw new UnauthorizedError('Invalid verification session');
+    }
+
+    if (Date.now() >= challenge.expiresAt) {
+      await redis.del(cKey);
+      throw new UnauthorizedError('Verification code expired');
+    }
+
+    const incomingHash = hashOtpCode(phoneNumber, code);
+    const isMatch = timingSafeHexEquals(incomingHash, challenge.codeHash);
+
+    if (!isMatch) {
+      const nextAttempts = challenge.attempts + 1;
+      if (nextAttempts >= env.OTP_MAX_ATTEMPTS) {
+        await redis.del(cKey);
+        throw new UnauthorizedError(
+          'Maximum verification attempts exceeded. Please request a new code.',
+        );
+      }
+
+      const remainingTtlSeconds = Math.max(
+        1,
+        Math.ceil((challenge.expiresAt - Date.now()) / 1000),
+      );
+      await redis.set(
+        cKey,
+        JSON.stringify({
+          ...challenge,
+          attempts: nextAttempts,
+        }),
+        'EX',
+        remainingTtlSeconds,
+      );
+
+      throw new UnauthorizedError('Invalid verification code');
+    }
+
+    // Consume OTP challenge & cooldown once verified
+    await redis.del(cKey, otpCooldownKey(phoneNumber));
+
+    const existingUser = await prisma.user.findUnique({
+      where: { phoneNumber },
+      select: SAFE_USER_SELECT,
+    });
+
+    if (!existingUser) {
+      const onboardingToken = signOnboardingToken(phoneNumber);
+      return {
+        needsOnboarding: true as const,
+        onboardingToken,
+      };
+    }
+
+    const rawRefreshToken = generateOpaqueRefreshToken();
+    const tokenHash = hashRefreshToken(rawRefreshToken);
+    const refreshExpiresAt = computeRefreshExpiry();
+
+    await prisma.refreshToken.create({
+      data: {
+        userId: existingUser.id,
+        tokenHash,
+        expiresAt: refreshExpiresAt,
+      },
+    });
+
+    const accessToken = signAccessToken({
+      id: existingUser.id,
+      username: existingUser.username,
+    });
+
+    return {
+      needsOnboarding: false as const,
+      user: existingUser,
+      accessToken,
+      refreshToken: rawRefreshToken,
+      refreshExpiresAt,
+    };
+  },
+
+  async completeProfile(input: CompleteProfileInput) {
+    const { phoneNumber } = verifyOnboardingToken(input.onboardingToken);
+
     const existing = await prisma.user.findFirst({
       where: {
-        OR: [{ email: input.email }, { username: input.username }],
+        OR: [{ phoneNumber }, { username: input.username }],
       },
-      select: { id: true },
+      select: { id: true, phoneNumber: true, username: true },
     });
 
     if (existing) {
-      throw new ConflictError('An account with that email or username already exists');
+      if (existing.phoneNumber === phoneNumber) {
+        throw new ConflictError('An account for this phone number already exists');
+      }
+      throw new ConflictError('That username is already taken');
     }
 
-    const passwordHash = await argon2.hash(input.password, ARGON2_OPTIONS);
     const rawRefreshToken = generateOpaqueRefreshToken();
     const tokenHash = hashRefreshToken(rawRefreshToken);
     const refreshExpiresAt = computeRefreshExpiry();
@@ -69,9 +231,8 @@ export const authService = {
     const user = await prisma.$transaction(async (tx) => {
       const created = await tx.user.create({
         data: {
+          phoneNumber,
           username: input.username,
-          email: input.email,
-          passwordHash,
           displayName: input.displayName,
           avatarUrl: input.avatarUrl ?? null,
         },
@@ -99,53 +260,6 @@ export const authService = {
     };
   },
 
-  async login(input: LoginInput) {
-    const loginIdentifier = (input.identifier ?? input.email ?? input.username)!.toLowerCase();
-
-    const userRecord = await prisma.user.findFirst({
-      where: {
-        OR: [{ email: loginIdentifier }, { username: loginIdentifier }],
-      },
-      select: {
-        ...SAFE_USER_SELECT,
-        passwordHash: true,
-      },
-    });
-
-    const hashToVerify = userRecord?.passwordHash ?? DUMMY_ARGON2_HASH;
-    const isPasswordValid = await argon2.verify(hashToVerify, input.password).catch(() => false);
-
-    if (!userRecord || !isPasswordValid) {
-      throw new UnauthorizedError('Invalid credentials');
-    }
-
-    const rawRefreshToken = generateOpaqueRefreshToken();
-    const tokenHash = hashRefreshToken(rawRefreshToken);
-    const refreshExpiresAt = computeRefreshExpiry();
-
-    await prisma.refreshToken.create({
-      data: {
-        userId: userRecord.id,
-        tokenHash,
-        expiresAt: refreshExpiresAt,
-      },
-    });
-
-    const accessToken = signAccessToken({
-      id: userRecord.id,
-      username: userRecord.username,
-    });
-
-    const { passwordHash: _omitted, ...safeUser } = userRecord;
-
-    return {
-      user: safeUser,
-      accessToken,
-      refreshToken: rawRefreshToken,
-      refreshExpiresAt,
-    };
-  },
-
   async refresh(rawRefreshToken: string | undefined) {
     if (!rawRefreshToken) {
       throw new UnauthorizedError('Missing refresh token');
@@ -165,7 +279,6 @@ export const authService = {
       throw new UnauthorizedError('Invalid refresh token');
     }
 
-    // Reuse of an already-rotated/revoked token indicates potential theft; revoke all sessions.
     if (existing.revokedAt !== null) {
       await prisma.refreshToken.updateMany({
         where: { userId: existing.userId, revokedAt: null },

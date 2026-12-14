@@ -3,9 +3,8 @@ import type { GroupRole, MessageType } from '@prisma/client';
 
 export interface MemUser {
   id: string;
+  phoneNumber: string;
   username: string;
-  email: string;
-  passwordHash: string;
   displayName: string;
   avatarUrl: string | null;
   isOnline: boolean;
@@ -69,9 +68,10 @@ export class InMemoryDatabase {
   messages: MemMessage[] = [];
   refreshTokens: MemRefreshToken[] = [];
   s3Objects = new Map<string, MemS3Object>();
-  redisStrings = new Map<string, string>();
+  redisStrings = new Map<string, { value: string; expiresAt?: number }>();
   redisSets = new Map<string, Set<string>>();
   redisRateLimits = new Map<string, { count: number; expiresAt: number }>();
+  sentOtps: Array<{ phoneNumber: string; code: string }> = [];
   private timeTick = 0;
 
   reset() {
@@ -84,6 +84,7 @@ export class InMemoryDatabase {
     this.redisStrings.clear();
     this.redisSets.clear();
     this.redisRateLimits.clear();
+    this.sentOtps = [];
     this.timeTick = 0;
   }
 
@@ -211,9 +212,8 @@ export class InMemoryDatabase {
           const now = db.nextTimestamp();
           const row: MemUser = {
             id: crypto.randomUUID(),
+            phoneNumber: data.phoneNumber,
             username: data.username,
-            email: data.email,
-            passwordHash: data.passwordHash,
             displayName: data.displayName,
             avatarUrl: data.avatarUrl ?? null,
             isOnline: data.isOnline ?? false,
@@ -562,12 +562,33 @@ export class InMemoryDatabase {
           };
         }
       },
-      set: async (key: string, val: string) => {
-        db.redisStrings.set(key, val);
+      set: async (key: string, val: string, mode?: string, ttlSeconds?: number) => {
+        const expiresAt =
+          mode === 'EX' && typeof ttlSeconds === 'number'
+            ? Date.now() + ttlSeconds * 1000
+            : undefined;
+        db.redisStrings.set(key, { value: val, expiresAt });
         return 'OK';
       },
-      get: async (key: string) => db.redisStrings.get(key) ?? null,
-      mget: async (...keys: string[]) => keys.map((k) => db.redisStrings.get(k) ?? null),
+      get: async (key: string) => {
+        const entry = db.redisStrings.get(key);
+        if (!entry) return null;
+        if (entry.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
+          db.redisStrings.delete(key);
+          return null;
+        }
+        return entry.value;
+      },
+      mget: async (...keys: string[]) =>
+        keys.map((k) => {
+          const entry = db.redisStrings.get(k);
+          if (!entry) return null;
+          if (entry.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
+            db.redisStrings.delete(k);
+            return null;
+          }
+          return entry.value;
+        }),
       del: async (...keys: string[]) => {
         let deleted = 0;
         for (const k of keys) {
@@ -610,9 +631,13 @@ export class InMemoryDatabase {
             ops.push(() => db.redisSets.get(key)?.size ?? 0);
             return chain;
           },
-          set(key: string, val: string) {
+          set(key: string, val: string, mode?: string, ttlSeconds?: number) {
             ops.push(() => {
-              db.redisStrings.set(key, val);
+              const expiresAt =
+                mode === 'EX' && typeof ttlSeconds === 'number'
+                  ? Date.now() + ttlSeconds * 1000
+                  : undefined;
+              db.redisStrings.set(key, { value: val, expiresAt });
               return 'OK';
             });
             return chain;

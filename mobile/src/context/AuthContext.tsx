@@ -4,16 +4,27 @@ import { authStorage } from '../services/authStorage';
 import { socketService } from '../services/socketService';
 import type { AuthUser } from '../types/api';
 
+interface RequestOtpResult {
+  expiresInSeconds: number;
+  retryAfterSeconds: number;
+  devOtp?: string;
+}
+
+interface VerifyOtpResult {
+  needsOnboarding: boolean;
+  onboardingToken?: string;
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
   accessToken: string | null;
   isRestoring: boolean;
   isSocketConnected: boolean;
-  login: (identifier: string, password: string) => Promise<void>;
-  register: (input: {
+  requestOtp: (phoneNumber: string) => Promise<RequestOtpResult>;
+  verifyOtp: (phoneNumber: string, code: string) => Promise<VerifyOtpResult>;
+  completeProfile: (input: {
+    onboardingToken: string;
     username: string;
-    email: string;
-    password: string;
     displayName: string;
   }) => Promise<void>;
   logout: () => Promise<void>;
@@ -83,39 +94,57 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [bindSocket]);
 
-  const login = useCallback(
-    async (identifier: string, password: string) => {
-      const data = await apiRequest<{ user: AuthUser; accessToken: string }>(
-        '/api/v1/auth/login',
-        {
-          method: 'POST',
-          auth: false,
-          body: { identifier, password },
-        },
-      );
+  const requestOtp = useCallback(async (phoneNumber: string) => {
+    return apiRequest<RequestOtpResult>('/api/v1/auth/otp/request', {
+      method: 'POST',
+      auth: false,
+      body: { phoneNumber },
+    });
+  }, []);
+
+  const verifyOtp = useCallback(
+    async (phoneNumber: string, code: string): Promise<VerifyOtpResult> => {
+      const data = await apiRequest<
+        | { needsOnboarding: true; onboardingToken: string }
+        | { needsOnboarding: false; user: AuthUser; accessToken: string }
+      >('/api/v1/auth/otp/verify', {
+        method: 'POST',
+        auth: false,
+        body: { phoneNumber, code },
+      });
+
+      if (data.needsOnboarding) {
+        return {
+          needsOnboarding: true,
+          onboardingToken: data.onboardingToken,
+        };
+      }
+
       await authStorage.setSession(data.accessToken, data.user);
       setAccessToken(data.accessToken);
       setUser(data.user);
       await bindSocket(data.accessToken);
+
+      return { needsOnboarding: false };
     },
     [bindSocket],
   );
 
-  const register = useCallback(
+  const completeProfile = useCallback(
     async (input: {
+      onboardingToken: string;
       username: string;
-      email: string;
-      password: string;
       displayName: string;
     }) => {
       const data = await apiRequest<{ user: AuthUser; accessToken: string }>(
-        '/api/v1/auth/register',
+        '/api/v1/auth/otp/complete-profile',
         {
           method: 'POST',
           auth: false,
           body: input,
         },
       );
+
       await authStorage.setSession(data.accessToken, data.user);
       setAccessToken(data.accessToken);
       setUser(data.user);
@@ -155,8 +184,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         accessToken,
         isRestoring,
         isSocketConnected,
-        login,
-        register,
+        requestOtp,
+        verifyOtp,
+        completeProfile,
         logout,
         reconnectSocket,
       }}

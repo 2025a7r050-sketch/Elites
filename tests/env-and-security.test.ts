@@ -75,7 +75,7 @@ describe('Environment Validation, XSS Sanitization & Security Headers', () => {
   it('masks internal errors, SQL errors, and stack traces in production mode', async () => {
     const app = createApp();
     const malformed = await request(app)
-      .post('/api/v1/auth/login')
+      .post('/api/v1/auth/otp/request')
       .set('Content-Type', 'application/json')
       .send('{bad-json')
       .expect(400);

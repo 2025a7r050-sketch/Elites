@@ -61,3 +61,11 @@ vi.mock('@aws-sdk/s3-request-presigner', () => ({
     },
   ),
 }));
+
+vi.mock('../../src/modules/auth/sms.provider', () => ({
+  smsProvider: {
+    sendOtp: vi.fn(async (phoneNumber: string, code: string) => {
+      memDb.sentOtps.push({ phoneNumber, code });
+    }),
+  },
+}));

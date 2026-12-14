@@ -47,6 +47,15 @@ const envSchema = z
     JWT_REFRESH_SECRET: z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
     JWT_ACCESS_EXPIRES_IN: z.string().min(1).default('15m'),
     JWT_REFRESH_EXPIRES_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+    OTP_TTL_SECONDS: z.coerce.number().int().min(60).max(900).default(300),
+    OTP_COOLDOWN_SECONDS: z.coerce.number().int().min(10).max(300).default(30),
+    OTP_MAX_ATTEMPTS: z.coerce.number().int().min(3).max(10).default(5),
+    SMS_PROVIDER: z.enum(['console', 'twilio', 'webhook']).default('console'),
+    SMS_WEBHOOK_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
+    SMS_WEBHOOK_SECRET: z.string().min(16).optional().or(z.literal('').transform(() => undefined)),
+    TWILIO_ACCOUNT_SID: z.string().min(1).optional().or(z.literal('').transform(() => undefined)),
+    TWILIO_AUTH_TOKEN: z.string().min(1).optional().or(z.literal('').transform(() => undefined)),
+    TWILIO_FROM_NUMBER: z.string().min(1).optional().or(z.literal('').transform(() => undefined)),
 
     COOKIE_SECURE: booleanStringSchema.optional(),
     COOKIE_SAME_SITE: z.enum(['strict', 'lax', 'none']).default('lax'),
@@ -87,6 +96,24 @@ const envSchema = z
         code: 'custom',
         path: ['COOKIE_SAME_SITE'],
         message: 'COOKIE_SAME_SITE="none" requires COOKIE_SECURE=true',
+      });
+    }
+    if (
+      data.SMS_PROVIDER === 'twilio' &&
+      (!data.TWILIO_ACCOUNT_SID || !data.TWILIO_AUTH_TOKEN || !data.TWILIO_FROM_NUMBER)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMS_PROVIDER'],
+        message:
+          'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM_NUMBER are required when SMS_PROVIDER=twilio',
+      });
+    }
+    if (data.SMS_PROVIDER === 'webhook' && !data.SMS_WEBHOOK_URL) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMS_WEBHOOK_URL'],
+        message: 'SMS_WEBHOOK_URL is required when SMS_PROVIDER=webhook',
       });
     }
   });

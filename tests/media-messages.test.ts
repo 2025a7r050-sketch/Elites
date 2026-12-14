@@ -3,13 +3,29 @@ import request from 'supertest';
 import { memDb } from './helpers/mockModules';
 import { createApp } from '../src/app';
 
+let phoneCounter = 2000;
+
 async function registerUser(app: ReturnType<typeof createApp>, username: string) {
+  memDb.redisRateLimits.clear();
+  phoneCounter += 1;
+  const phoneNumber = `+1415555${phoneCounter}`;
+
+  await request(app)
+    .post('/api/v1/auth/otp/request')
+    .send({ phoneNumber })
+    .expect(200);
+  const code = memDb.sentOtps[memDb.sentOtps.length - 1]!.code;
+
+  const verify = await request(app)
+    .post('/api/v1/auth/otp/verify')
+    .send({ phoneNumber, code })
+    .expect(200);
+
   const res = await request(app)
-    .post('/api/v1/auth/register')
+    .post('/api/v1/auth/otp/complete-profile')
     .send({
+      onboardingToken: verify.body.data.onboardingToken,
       username,
-      email: `${username}@example.com`,
-      password: 'Password123',
       displayName: username.toUpperCase(),
     })
     .expect(201);

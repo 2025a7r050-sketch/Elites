@@ -66,13 +66,29 @@ describe('Socket.IO Real-Time Engine, Presence & Room Sync', () => {
     });
   });
 
+  let socketPhoneCounter = 3000;
+
   async function registerUser(username: string) {
+    memDb.redisRateLimits.clear();
+    socketPhoneCounter += 1;
+    const phoneNumber = `+1415555${socketPhoneCounter}`;
+
+    await request(app)
+      .post('/api/v1/auth/otp/request')
+      .send({ phoneNumber })
+      .expect(200);
+    const code = memDb.sentOtps[memDb.sentOtps.length - 1]!.code;
+
+    const verify = await request(app)
+      .post('/api/v1/auth/otp/verify')
+      .send({ phoneNumber, code })
+      .expect(200);
+
     const res = await request(app)
-      .post('/api/v1/auth/register')
+      .post('/api/v1/auth/otp/complete-profile')
       .send({
+        onboardingToken: verify.body.data.onboardingToken,
         username,
-        email: `${username}@example.com`,
-        password: 'Password123',
         displayName: username,
       })
       .expect(201);

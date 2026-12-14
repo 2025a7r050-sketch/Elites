@@ -3,7 +3,7 @@
 Android & iOS mobile client for **Elites**, built with Expo SDK 58, TypeScript, React Navigation native stack, `@shopify/flash-list`, `expo-image`, `expo-video`, `expo-image-picker`, `expo-secure-store`, and `socket.io-client`.
 
 ## Features
-- **Auth & Configurable Backend URL:** Register/login against any Elites backend (`http://10.0.2.2:4000` emulator, LAN IP `http://192.168.x.x:4000`, or HTTPS production domain), stored securely in `expo-secure-store` with automatic `/api/v1/auth/refresh` rotation.
+- **Phone + OTP Auth & Configurable Backend URL:** Passwordless E.164 phone login/signup via 6-digit OTP (`/api/v1/auth/otp/request`, `verify`, `complete-profile`) against any Elites backend (`http://10.0.2.2:4000` emulator, LAN IP `http://192.168.x.x:4000`, or HTTPS production domain), stored securely in `expo-secure-store` with automatic `/api/v1/auth/refresh` rotation.
 - **Real-Time Group Messaging:** Socket.IO auto-join rooms, live `message:new` / `message:deleted`, ephemeral `typing:start` / `typing:stop`, online presence indicators (`presence:update`), and cursor-paginated message history.
 - **Direct-to-S3 Media Sharing:** Requests 60s presigned `PUT` URLs via `POST /api/v1/media/presign`, streams binary media directly via `UploadTask` with upload progress, and renders inline images (`expo-image`) and videos (`expo-video`).
 - **Group RBAC Management:** Create groups with member search, add/remove members (`OWNER`/`ADMIN`), promote/demote roles (`OWNER`), and leave groups.

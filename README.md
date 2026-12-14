@@ -10,7 +10,7 @@ Production-ready, horizontally scalable real-time group messaging backend for **
 - **Mobile Client:** Expo / React Native Android & iOS app in [mobile/](mobile/README.md) with cloud `.apk` builds via GitHub Actions & EAS
 - **Caching & Presence:** Redis (multi-tab socket presence tracking, ephemeral typing indicators, distributed rate limiting)
 - **Media Storage:** Direct-to-S3/R2/MinIO presigned `PUT` (60s) and private presigned `GET` (300s) URLs with server-side `HeadObject` verification
-- **Security:** Argon2id password hashing, short-lived JWT access tokens, rotating HTTP-only refresh tokens with reuse/replay detection, strict Zod validation, RBAC + IDOR enforcement, HTML sanitization, Helmet, CORS, and centralized error handling
+- **Security:** Phone number + 6-digit OTP authentication (HMAC-SHA256 hashed in Redis with brute-force lockout & pluggable SMS provider), short-lived JWT access tokens, rotating HTTP-only refresh tokens with reuse/replay detection, strict Zod validation, RBAC + IDOR enforcement, HTML sanitization, Helmet, CORS, and centralized error handling
 
 ## Project Structure
 
@@ -61,8 +61,9 @@ npm run build
 - `GET /health/ready` — Readiness probe (PostgreSQL + Redis)
 
 ### Auth (`/api/v1/auth`, rate limited: 10 req/min/IP)
-- `POST /api/v1/auth/register` — Register user, set `elites_refresh_token` HTTP-only cookie, return `{ user, accessToken }`
-- `POST /api/v1/auth/login` — Authenticate with `email`/`username`/`identifier` + `password`
+- `POST /api/v1/auth/otp/request` — Validate E.164 `phoneNumber`, enforce resend cooldown, dispatch 6-digit OTP via `SMS_PROVIDER` (`console`, `twilio`, or `webhook`)
+- `POST /api/v1/auth/otp/verify` — Constant-time verify 6-digit OTP (`OTP_MAX_ATTEMPTS` lockout); returns `{ needsOnboarding: false, user, accessToken }` + HTTP-only refresh cookie, or `{ needsOnboarding: true, onboardingToken }` for new numbers
+- `POST /api/v1/auth/otp/complete-profile` — Create new user profile (`username`, `displayName`) from verified `onboardingToken` and issue tokens
 - `POST /api/v1/auth/refresh` — Rotate refresh token (detects reuse & revokes all sessions on replay)
 - `POST /api/v1/auth/logout` — Revoke refresh token and clear cookie
 

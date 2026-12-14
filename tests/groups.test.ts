@@ -3,17 +3,33 @@ import request from 'supertest';
 import { memDb } from './helpers/mockModules';
 import { createApp } from '../src/app';
 
+let phoneCounter = 1000;
+
 async function registerUser(
   app: ReturnType<typeof createApp>,
   username: string,
   displayName: string,
 ) {
+  memDb.redisRateLimits.clear();
+  phoneCounter += 1;
+  const phoneNumber = `+1415555${phoneCounter}`;
+
+  await request(app)
+    .post('/api/v1/auth/otp/request')
+    .send({ phoneNumber })
+    .expect(200);
+  const code = memDb.sentOtps[memDb.sentOtps.length - 1]!.code;
+
+  const verify = await request(app)
+    .post('/api/v1/auth/otp/verify')
+    .send({ phoneNumber, code })
+    .expect(200);
+
   const res = await request(app)
-    .post('/api/v1/auth/register')
+    .post('/api/v1/auth/otp/complete-profile')
     .send({
+      onboardingToken: verify.body.data.onboardingToken,
       username,
-      email: `${username}@example.com`,
-      password: 'Password123',
       displayName,
     })
     .expect(201);
@@ -46,6 +62,7 @@ describe('Users Search, Groups, RBAC & IDOR Prevention', () => {
     expect(page1.body.data.users).toHaveLength(2);
     expect(page1.body.data.hasMore).toBe(true);
     expect(page1.body.data.nextCursor).toBeTruthy();
+    expect(page1.body.data.users[0].phoneNumber).toBeUndefined();
     expect(page1.body.data.users[0].email).toBeUndefined();
     expect(page1.body.data.users[0].passwordHash).toBeUndefined();
 

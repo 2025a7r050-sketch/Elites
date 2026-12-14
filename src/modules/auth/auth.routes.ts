@@ -2,14 +2,23 @@ import { Router } from 'express';
 import { authRateLimiter } from '../../middleware/rateLimiter';
 import { validate } from '../../middleware/validate';
 import { authController } from './auth.controller';
-import { loginSchema, registerSchema } from './auth.schema';
+import {
+  completeProfileSchema,
+  requestOtpSchema,
+  verifyOtpSchema,
+} from './auth.schema';
 
 const router = Router();
 
 router.use(authRateLimiter);
 
-router.post('/register', validate({ body: registerSchema }), authController.register);
-router.post('/login', validate({ body: loginSchema }), authController.login);
+router.post('/otp/request', validate({ body: requestOtpSchema }), authController.requestOtp);
+router.post('/otp/verify', validate({ body: verifyOtpSchema }), authController.verifyOtp);
+router.post(
+  '/otp/complete-profile',
+  validate({ body: completeProfileSchema }),
+  authController.completeProfile,
+);
 router.post('/refresh', authController.refresh);
 router.post('/logout', authController.logout);
 

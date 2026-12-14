@@ -1,7 +1,11 @@
 import type { CookieOptions, Request, Response } from 'express';
 import { env } from '../../config/env';
 import { getValidatedBody } from '../../middleware/validate';
-import type { LoginInput, RegisterInput } from './auth.schema';
+import type {
+  CompleteProfileInput,
+  RequestOtpInput,
+  VerifyOtpInput,
+} from './auth.schema';
 import { authService } from './auth.service';
 
 export const REFRESH_COOKIE_NAME = 'elites_refresh_token';
@@ -29,26 +33,48 @@ function readRefreshCookie(req: Request): string | undefined {
 }
 
 export const authController = {
-  async register(req: Request, res: Response): Promise<void> {
-    const input = getValidatedBody<RegisterInput>(req);
-    const result = await authService.register(input);
+  async requestOtp(req: Request, res: Response): Promise<void> {
+    const input = getValidatedBody<RequestOtpInput>(req);
+    const result = await authService.requestOtp(input);
+
+    res.status(200).json({
+      success: true,
+      data: result,
+    });
+  },
+
+  async verifyOtp(req: Request, res: Response): Promise<void> {
+    const input = getValidatedBody<VerifyOtpInput>(req);
+    const result = await authService.verifyOtp(input);
+
+    if (result.needsOnboarding) {
+      res.status(200).json({
+        success: true,
+        data: {
+          needsOnboarding: true,
+          onboardingToken: result.onboardingToken,
+        },
+      });
+      return;
+    }
 
     res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, getRefreshCookieOptions());
-    res.status(201).json({
+    res.status(200).json({
       success: true,
       data: {
+        needsOnboarding: false,
         user: result.user,
         accessToken: result.accessToken,
       },
     });
   },
 
-  async login(req: Request, res: Response): Promise<void> {
-    const input = getValidatedBody<LoginInput>(req);
-    const result = await authService.login(input);
+  async completeProfile(req: Request, res: Response): Promise<void> {
+    const input = getValidatedBody<CompleteProfileInput>(req);
+    const result = await authService.completeProfile(input);
 
     res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, getRefreshCookieOptions());
-    res.status(200).json({
+    res.status(201).json({
       success: true,
       data: {
         user: result.user,

@@ -15,14 +15,18 @@ import { getServerUrl, setServerUrl } from '../config/serverConfig';
 import { useAuth } from '../context/AuthContext';
 import { ApiClientError } from '../services/apiClient';
 
+type AuthStep = 'phone' | 'otp' | 'profile';
+
 export function AuthScreen() {
-  const { login, register } = useAuth();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [identifier, setIdentifier] = useState('');
+  const { requestOtp, verifyOtp, completeProfile } = useAuth();
+  const [step, setStep] = useState<AuthStep>('phone');
+  const [phoneNumber, setPhoneNumber] = useState('+91');
+  const [otpCode, setOtpCode] = useState('');
+  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [onboardingToken, setOnboardingToken] = useState<string | null>(null);
   const [username, setUsername] = useState('');
-  const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [password, setPassword] = useState('');
   const [serverInput, setServerInput] = useState('');
   const [showServerPanel, setShowServerPanel] = useState(false);
   const [serverStatus, setServerStatus] = useState<string | null>(null);
@@ -32,6 +36,14 @@ export function AuthScreen() {
   useEffect(() => {
     void getServerUrl().then(setServerInput);
   }, []);
+
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = setTimeout(() => {
+      setCooldownSeconds((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [cooldownSeconds]);
 
   const handleSaveServerUrl = useCallback(async () => {
     setErrorMessage(null);
@@ -52,36 +64,69 @@ export function AuthScreen() {
     }
   }, [serverInput]);
 
-  const handleSubmit = useCallback(async () => {
+  const handleRequestOtp = useCallback(async () => {
     setErrorMessage(null);
     setSubmitting(true);
     try {
       if (serverInput.trim()) {
         await setServerUrl(serverInput);
       }
-
-      if (mode === 'login') {
-        await login(identifier.trim(), password);
-      } else {
-        await register({
-          username: username.trim(),
-          email: email.trim(),
-          displayName: displayName.trim(),
-          password,
-        });
-      }
+      const res = await requestOtp(phoneNumber.trim());
+      setCooldownSeconds(res.retryAfterSeconds ?? 30);
+      setDevOtpHint(res.devOtp ?? null);
+      setOtpCode('');
+      setStep('otp');
     } catch (err) {
-      if (err instanceof ApiClientError) {
-        setErrorMessage(err.message);
-      } else if (err instanceof Error) {
-        setErrorMessage(err.message);
-      } else {
-        setErrorMessage('Authentication failed');
-      }
+      setErrorMessage(
+        err instanceof ApiClientError || err instanceof Error
+          ? err.message
+          : 'Failed to send verification code',
+      );
     } finally {
       setSubmitting(false);
     }
-  }, [displayName, email, identifier, login, mode, password, register, serverInput, username]);
+  }, [phoneNumber, requestOtp, serverInput]);
+
+  const handleVerifyOtp = useCallback(async () => {
+    setErrorMessage(null);
+    setSubmitting(true);
+    try {
+      const result = await verifyOtp(phoneNumber.trim(), otpCode.trim());
+      if (result.needsOnboarding && result.onboardingToken) {
+        setOnboardingToken(result.onboardingToken);
+        setStep('profile');
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiClientError || err instanceof Error
+          ? err.message
+          : 'Invalid verification code',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }, [otpCode, phoneNumber, verifyOtp]);
+
+  const handleCompleteProfile = useCallback(async () => {
+    if (!onboardingToken) return;
+    setErrorMessage(null);
+    setSubmitting(true);
+    try {
+      await completeProfile({
+        onboardingToken,
+        username: username.trim(),
+        displayName: displayName.trim(),
+      });
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiClientError || err instanceof Error
+          ? err.message
+          : 'Unable to complete profile',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }, [completeProfile, displayName, onboardingToken, username]);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -99,58 +144,141 @@ export function AuthScreen() {
             </View>
             <Text style={styles.title}>Elites</Text>
             <Text style={styles.subtitle}>
-              Real-time group messaging & encrypted media
+              Sign in with your phone number & 6-digit OTP
             </Text>
           </View>
 
-          <View style={styles.tabRow}>
-            <Pressable
-              onPress={() => {
-                setMode('login');
-                setErrorMessage(null);
-              }}
-              style={[styles.tabBtn, mode === 'login' ? styles.tabBtnActive : null]}
-            >
-              <Text
-                style={[styles.tabLabel, mode === 'login' ? styles.tabLabelActive : null]}
-              >
-                Sign In
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setMode('register');
-                setErrorMessage(null);
-              }}
-              style={[styles.tabBtn, mode === 'register' ? styles.tabBtnActive : null]}
-            >
-              <Text
-                style={[
-                  styles.tabLabel,
-                  mode === 'register' ? styles.tabLabelActive : null,
-                ]}
-              >
-                Create Account
-              </Text>
-            </Pressable>
-          </View>
-
           <View style={styles.card}>
-            {mode === 'login' ? (
-              <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Email or Username</Text>
-                <TextInput
-                  value={identifier}
-                  onChangeText={setIdentifier}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  placeholder="alice@example.com or alice"
-                  placeholderTextColor="#64748B"
-                  style={styles.input}
-                />
-              </View>
-            ) : (
+            {step === 'phone' ? (
               <>
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.label}>Phone Number (E.164 format)</Text>
+                  <TextInput
+                    value={phoneNumber}
+                    onChangeText={setPhoneNumber}
+                    keyboardType="phone-pad"
+                    autoComplete="tel"
+                    placeholder="+919876543210"
+                    placeholderTextColor="#64748B"
+                    style={styles.input}
+                  />
+                  <Text style={styles.helperText}>
+                    Include country code (e.g. +91 for India, +1 for US).
+                  </Text>
+                </View>
+
+                {errorMessage ? (
+                  <View style={styles.errorBox}>
+                    <Text style={styles.errorText}>{errorMessage}</Text>
+                  </View>
+                ) : null}
+
+                <Pressable
+                  onPress={() => void handleRequestOtp()}
+                  disabled={submitting}
+                  style={({ pressed }) => [
+                    styles.primaryBtn,
+                    submitting ? styles.btnDisabled : null,
+                    pressed ? styles.pressed : null,
+                  ]}
+                >
+                  {submitting ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Send OTP</Text>
+                  )}
+                </Pressable>
+              </>
+            ) : null}
+
+            {step === 'otp' ? (
+              <>
+                <Text style={styles.helperText}>
+                  Enter the 6-digit verification code sent to {phoneNumber.trim()}.
+                </Text>
+
+                {devOtpHint ? (
+                  <View style={styles.devBanner}>
+                    <Text style={styles.devBannerText}>
+                      Dev OTP Code: {devOtpHint}
+                    </Text>
+                  </View>
+                ) : null}
+
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.label}>6-Digit OTP</Text>
+                  <TextInput
+                    value={otpCode}
+                    onChangeText={setOtpCode}
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    textContentType="oneTimeCode"
+                    autoComplete="sms-otp"
+                    placeholder="123456"
+                    placeholderTextColor="#64748B"
+                    style={[styles.input, styles.otpInput]}
+                  />
+                </View>
+
+                {errorMessage ? (
+                  <View style={styles.errorBox}>
+                    <Text style={styles.errorText}>{errorMessage}</Text>
+                  </View>
+                ) : null}
+
+                <Pressable
+                  onPress={() => void handleVerifyOtp()}
+                  disabled={submitting || otpCode.trim().length !== 6}
+                  style={({ pressed }) => [
+                    styles.primaryBtn,
+                    submitting || otpCode.trim().length !== 6
+                      ? styles.btnDisabled
+                      : null,
+                    pressed ? styles.pressed : null,
+                  ]}
+                >
+                  {submitting ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Verify & Continue</Text>
+                  )}
+                </Pressable>
+
+                <View style={styles.rowActions}>
+                  <Pressable
+                    onPress={() => {
+                      setStep('phone');
+                      setErrorMessage(null);
+                      setDevOtpHint(null);
+                    }}
+                  >
+                    <Text style={styles.linkText}>Change Number</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void handleRequestOtp()}
+                    disabled={cooldownSeconds > 0 || submitting}
+                  >
+                    <Text
+                      style={[
+                        styles.linkText,
+                        cooldownSeconds > 0 ? styles.linkDisabled : null,
+                      ]}
+                    >
+                      {cooldownSeconds > 0
+                        ? `Resend in ${cooldownSeconds}s`
+                        : 'Resend OTP'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </>
+            ) : null}
+
+            {step === 'profile' ? (
+              <>
+                <Text style={styles.helperText}>
+                  Phone verified! Choose your username and display name to join Elites.
+                </Text>
+
                 <View style={styles.fieldGroup}>
                   <Text style={styles.label}>Username</Text>
                   <TextInput
@@ -163,6 +291,7 @@ export function AuthScreen() {
                     style={styles.input}
                   />
                 </View>
+
                 <View style={styles.fieldGroup}>
                   <Text style={styles.label}>Display Name</Text>
                   <TextInput
@@ -173,57 +302,30 @@ export function AuthScreen() {
                     style={styles.input}
                   />
                 </View>
-                <View style={styles.fieldGroup}>
-                  <Text style={styles.label}>Email</Text>
-                  <TextInput
-                    value={email}
-                    onChangeText={setEmail}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="email-address"
-                    placeholder="alice@example.com"
-                    placeholderTextColor="#64748B"
-                    style={styles.input}
-                  />
-                </View>
+
+                {errorMessage ? (
+                  <View style={styles.errorBox}>
+                    <Text style={styles.errorText}>{errorMessage}</Text>
+                  </View>
+                ) : null}
+
+                <Pressable
+                  onPress={() => void handleCompleteProfile()}
+                  disabled={submitting}
+                  style={({ pressed }) => [
+                    styles.primaryBtn,
+                    submitting ? styles.btnDisabled : null,
+                    pressed ? styles.pressed : null,
+                  ]}
+                >
+                  {submitting ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Join Elites</Text>
+                  )}
+                </Pressable>
               </>
-            )}
-
-            <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Password</Text>
-              <TextInput
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry
-                placeholder="Min 8 chars, upper, lower & digit"
-                placeholderTextColor="#64748B"
-                style={styles.input}
-              />
-            </View>
-
-            {errorMessage ? (
-              <View style={styles.errorBox}>
-                <Text style={styles.errorText}>{errorMessage}</Text>
-              </View>
             ) : null}
-
-            <Pressable
-              onPress={handleSubmit}
-              disabled={submitting}
-              style={({ pressed }) => [
-                styles.primaryBtn,
-                submitting ? styles.btnDisabled : null,
-                pressed ? styles.pressed : null,
-              ]}
-            >
-              {submitting ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.primaryBtnText}>
-                  {mode === 'login' ? 'Sign In' : 'Create Account'}
-                </Text>
-              )}
-            </Pressable>
           </View>
 
           <Pressable
@@ -231,7 +333,9 @@ export function AuthScreen() {
             style={styles.serverToggle}
           >
             <Text style={styles.serverToggleText}>
-              {showServerPanel ? 'Hide Backend Server Settings' : 'Configure Backend Server URL'}
+              {showServerPanel
+                ? 'Hide Backend Server Settings'
+                : 'Configure Backend Server URL'}
             </Text>
           </Pressable>
 
@@ -252,7 +356,7 @@ export function AuthScreen() {
                 style={styles.input}
               />
               <Pressable
-                onPress={handleSaveServerUrl}
+                onPress={() => void handleSaveServerUrl()}
                 style={({ pressed }) => [
                   styles.secondaryBtn,
                   pressed ? styles.pressed : null,
@@ -312,30 +416,6 @@ const styles = StyleSheet.create({
     color: '#94A3B8',
     fontSize: 14,
   },
-  tabRow: {
-    flexDirection: 'row',
-    backgroundColor: '#1E293B',
-    borderRadius: 12,
-    padding: 4,
-    gap: 4,
-  },
-  tabBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 9,
-    alignItems: 'center',
-  },
-  tabBtnActive: {
-    backgroundColor: '#2563EB',
-  },
-  tabLabel: {
-    color: '#94A3B8',
-    fontWeight: '600',
-    fontSize: 14,
-  },
-  tabLabelActive: {
-    color: '#FFFFFF',
-  },
   card: {
     backgroundColor: '#1E293B',
     borderRadius: 16,
@@ -364,6 +444,38 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     color: '#F8FAFC',
     fontSize: 15,
+  },
+  otpInput: {
+    letterSpacing: 6,
+    fontSize: 20,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  devBanner: {
+    backgroundColor: '#0F294A',
+    borderWidth: 1,
+    borderColor: '#3B82F6',
+    borderRadius: 10,
+    padding: 10,
+  },
+  devBannerText: {
+    color: '#93C5FD',
+    fontSize: 13,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  rowActions: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  linkText: {
+    color: '#60A5FA',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  linkDisabled: {
+    color: '#64748B',
   },
   errorBox: {
     backgroundColor: '#450A0A',

@@ -13,6 +13,8 @@ export const logger = pino({
       'token',
       'refreshToken',
       'accessToken',
+      'onboardingToken',
+      'TWILIO_AUTH_TOKEN',
     ],
     censor: '[REDACTED]',
   },

@@ -21,16 +21,15 @@ enum MessageType {
 }
 
 model User {
-  id           String    @id @default(uuid()) @db.Uuid
-  username     String    @unique @db.VarChar(32)
-  email        String    @unique @db.VarChar(255)
-  passwordHash String    @map("password_hash")
-  displayName  String    @map("display_name") @db.VarChar(64)
-  avatarUrl    String?   @map("avatar_url")
-  isOnline     Boolean   @default(false) @map("is_online")
-  lastSeen     DateTime? @map("last_seen")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
+  id          String    @id @default(uuid()) @db.Uuid
+  phoneNumber String    @unique @map("phone_number") @db.VarChar(20)
+  username    String    @unique @db.VarChar(32)
+  displayName String    @map("display_name") @db.VarChar(64)
+  avatarUrl   String?   @map("avatar_url")
+  isOnline    Boolean   @default(false) @map("is_online")
+  lastSeen    DateTime? @map("last_seen")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
 
   createdGroups Group[]        @relation("GroupCreator")
   memberships   GroupMember[]

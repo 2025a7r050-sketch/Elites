@@ -12,6 +12,51 @@ export interface AccessTokenPayload {
 
 const JWT_ISSUER = 'elites-api';
 const JWT_AUDIENCE = 'elites-client';
+const ONBOARDING_AUDIENCE = 'elites-onboarding';
+
+export function signOnboardingToken(phoneNumber: string): string {
+  return jwt.sign(
+    {
+      sub: phoneNumber,
+      type: 'onboarding',
+    },
+    env.JWT_ACCESS_SECRET,
+    {
+      expiresIn: '10m',
+      jwtid: crypto.randomUUID(),
+      issuer: JWT_ISSUER,
+      audience: ONBOARDING_AUDIENCE,
+    },
+  );
+}
+
+export function verifyOnboardingToken(token: string): { phoneNumber: string } {
+  try {
+    const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
+      issuer: JWT_ISSUER,
+      audience: ONBOARDING_AUDIENCE,
+    });
+
+    if (
+      typeof decoded !== 'object' ||
+      decoded === null ||
+      decoded.type !== 'onboarding' ||
+      typeof decoded.sub !== 'string'
+    ) {
+      throw new UnauthorizedError('Invalid onboarding token');
+    }
+
+    return { phoneNumber: decoded.sub };
+  } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      throw error;
+    }
+    if (error instanceof jwt.TokenExpiredError) {
+      throw new UnauthorizedError('Onboarding session expired. Please verify OTP again.', 'TOKEN_EXPIRED');
+    }
+    throw new UnauthorizedError('Invalid onboarding token');
+  }
+}
 
 export function signAccessToken(user: { id: string; username: string }): string {
   return jwt.sign(

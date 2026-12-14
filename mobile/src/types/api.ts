@@ -11,7 +11,7 @@ export interface PublicUser {
 }
 
 export interface AuthUser extends PublicUser {
-  email: string;
+  phoneNumber: string;
   createdAt: string;
   updatedAt: string;
 }
